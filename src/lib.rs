@@ -344,6 +344,38 @@ pub struct RemoveDemographicCriterionToolParams {
     pub criterion_id: String,
 }
 
+/// Parameters for the matched locations report.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MatchedLocationsParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// The campaign to report on.
+    pub campaign_id: String,
+    /// Start date YYYY-MM-DD (default: last 30 days)
+    pub date_range_start: Option<String>,
+    /// End date YYYY-MM-DD
+    pub date_range_end: Option<String>,
+    /// Maximum locations to return, costliest first (default 200, max 1000).
+    pub limit: Option<u32>,
+}
+
+/// Parameters for targeting a location with a bid modifier.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddLocationTargetWithBidModifierToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// The campaign to add the location target to.
+    pub campaign_id: String,
+    /// Geo target constant ID of the location — bare numeric ("9240930") or
+    /// full resource name. Take it from get_matched_locations.
+    pub geo_target_id: String,
+    /// Bid multiplier between 0.1 and 10.0: 1.0 = no adjustment, 0.8 = -20%,
+    /// 1.2 = +20%.
+    pub bid_modifier: f64,
+}
+
 /// Parameters for setting a location bid modifier on a campaign.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1040,6 +1072,32 @@ impl GoogleAdsMcp {
         .await
     }
 
+    #[tool(
+        description = "Matched locations for one campaign: where its ads actually showed at the most specific place recorded (usually suburb or postcode), with impressions, clicks, cost and conversions, costliest first. Each row has the place's name and `targeting`: TARGETED (with its bid_modifier, null when none is set), EXCLUDED, or NOT_A_TARGET (matched only because it is inside a wider target). `location_type` separates people in the place (LOCATION_OF_PRESENCE) from people interested in it (AREA_OF_INTEREST). Defaults to the last 30 days; pass a date range for longer history."
+    )]
+    async fn get_matched_locations(
+        &self,
+        Parameters(params): Parameters<MatchedLocationsParams>,
+    ) -> String {
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let campaign_id = params.campaign_id;
+        let ds = params.date_range_start;
+        let de = params.date_range_end;
+        let limit = params.limit;
+        self.run_tool(|client| async move {
+            tools::geo::get_matched_locations(
+                &client,
+                &cid,
+                &campaign_id,
+                ds.as_deref(),
+                de.as_deref(),
+                limit,
+            )
+            .await
+        })
+        .await
+    }
+
     // ── Ad Groups (write) ────────────────────────────────────────────────
 
     #[tool(
@@ -1589,6 +1647,31 @@ impl GoogleAdsMcp {
         let config = self.config.clone();
 
         match tools::geo::set_location_bid_modifier(
+            &config,
+            &cid,
+            &params.campaign_id,
+            &params.geo_target_id,
+            params.bid_modifier,
+        ) {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Target a location in a campaign and set its bid adjustment in one step (the Google Ads UI's 'Matched locations → Add targets and set bid adjustment'). Creates a positive location criterion carrying bid_modifier. Use for a place get_matched_locations reports as NOT_A_TARGET; a TARGETED place takes set_location_bid_modifier instead. Adding a place inside an existing target does not widen where ads run; adding one outside every target does. bid_modifier is a multiplier between 0.1 and 10.0: 1.0 = no adjustment, 0.8 = -20%, 1.2 = +20%. Google documents Smart Bidding strategies as not using location bid adjustments. Reversible with remove_geo_target. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn add_location_target_with_bid_modifier(
+        &self,
+        Parameters(params): Parameters<AddLocationTargetWithBidModifierToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+
+        match tools::geo::add_location_target_with_bid_modifier(
             &config,
             &cid,
             &params.campaign_id,

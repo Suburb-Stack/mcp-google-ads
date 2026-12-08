@@ -80,6 +80,237 @@ pub async fn get_geo_performance(
     serde_json::to_string_pretty(&result).map_err(Into::into)
 }
 
+/// Default and maximum number of locations `get_matched_locations` returns.
+const MATCHED_LOCATIONS_DEFAULT_LIMIT: u32 = 200;
+const MATCHED_LOCATIONS_MAX_LIMIT: u32 = 1000;
+
+/// Pull the bare numeric id out of a `geoTargetConstants/{id}` resource name.
+fn geo_id_from_resource(resource: &str) -> Option<String> {
+    let id = resource.rsplit('/').next()?;
+    if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
+        Some(id.to_string())
+    } else {
+        None
+    }
+}
+
+/// Join the matched-location metrics with each place's name and with how the
+/// campaign currently treats it.
+///
+/// Pure so it can be tested without the API. `metric_rows` are
+/// `geographic_view` rows, `name_rows` are `geo_target_constant` rows and
+/// `criterion_rows` are the campaign's LOCATION `campaign_criterion` rows, all
+/// in the REST (camelCase) shape `GoogleAdsClient::search` returns.
+pub fn merge_matched_locations(
+    metric_rows: &[serde_json::Value],
+    name_rows: &[serde_json::Value],
+    criterion_rows: &[serde_json::Value],
+) -> Vec<serde_json::Value> {
+    use std::collections::HashMap;
+
+    let mut names: HashMap<String, &serde_json::Value> = HashMap::new();
+    for row in name_rows {
+        let constant = &row["geoTargetConstant"];
+        let id = constant["id"]
+            .as_str()
+            .map(|s| s.to_string())
+            .or_else(|| constant["id"].as_u64().map(|n| n.to_string()));
+        if let Some(id) = id {
+            names.insert(id, constant);
+        }
+    }
+
+    let mut criteria: HashMap<String, &serde_json::Value> = HashMap::new();
+    for row in criterion_rows {
+        let criterion = &row["campaignCriterion"];
+        if let Some(id) = criterion["location"]["geoTargetConstant"]
+            .as_str()
+            .and_then(geo_id_from_resource)
+        {
+            criteria.insert(id, criterion);
+        }
+    }
+
+    metric_rows
+        .iter()
+        .filter_map(|row| {
+            let id = row["segments"]["geoTargetMostSpecificLocation"]
+                .as_str()
+                .and_then(geo_id_from_resource)?;
+            let metrics = &row["metrics"];
+            let cost_micros = metrics["costMicros"]
+                .as_str()
+                .and_then(|s| s.parse::<f64>().ok())
+                .or_else(|| metrics["costMicros"].as_f64())
+                .unwrap_or(0.0);
+
+            let (targeting, bid_modifier) = match criteria.get(&id) {
+                Some(c) if c["negative"].as_bool().unwrap_or(false) => {
+                    ("EXCLUDED", serde_json::Value::Null)
+                }
+                // REST omits an unset modifier, so absent means "none set".
+                Some(c) => ("TARGETED", c["bidModifier"].clone()),
+                None => ("NOT_A_TARGET", serde_json::Value::Null),
+            };
+            let name = names.get(&id);
+
+            Some(json!({
+                "geo_target_id": id,
+                "name": name.map(|n| n["name"].clone()).unwrap_or(serde_json::Value::Null),
+                "canonical_name": name
+                    .map(|n| n["canonicalName"].clone())
+                    .unwrap_or(serde_json::Value::Null),
+                "target_type": name
+                    .map(|n| n["targetType"].clone())
+                    .unwrap_or(serde_json::Value::Null),
+                "location_type": row["geographicView"]["locationType"].clone(),
+                "impressions": metrics["impressions"].clone(),
+                "clicks": metrics["clicks"].clone(),
+                "cost": cost_micros / 1_000_000.0,
+                "conversions": metrics["conversions"].clone(),
+                "targeting": targeting,
+                "bid_modifier": bid_modifier,
+            }))
+        })
+        .collect()
+}
+
+/// The "matched locations" report for one campaign: where its ads actually
+/// showed, at the most specific place Google recorded (usually a suburb or
+/// postcode), with what each place cost and converted.
+///
+/// Each row also says how the campaign treats that place today —
+/// `TARGETED` (with its bid modifier, null when none is set), `EXCLUDED` or
+/// `NOT_A_TARGET` (matched only because it sits inside a wider target) — which
+/// is what decides between `set_location_bid_modifier`,
+/// `add_location_target_with_bid_modifier` and `exclude_geo_target`.
+///
+/// `location_type` separates people physically in the place
+/// (`LOCATION_OF_PRESENCE`) from people who showed interest in it
+/// (`AREA_OF_INTEREST`), so one place can appear twice.
+///
+/// The name and targeting lookups are best effort: if either fails the metrics
+/// are still returned and the failure is named under `warnings`.
+pub async fn get_matched_locations(
+    client: &GoogleAdsClient,
+    customer_id: &str,
+    campaign_id: &str,
+    date_start: Option<&str>,
+    date_end: Option<&str>,
+    limit: Option<u32>,
+) -> Result<String> {
+    let campaign = validate_campaign_id(campaign_id)?;
+    let limit = limit
+        .unwrap_or(MATCHED_LOCATIONS_DEFAULT_LIMIT)
+        .clamp(1, MATCHED_LOCATIONS_MAX_LIMIT);
+    let date_clause = match (date_start, date_end) {
+        (Some(s), Some(e)) => gaql::date_clause(s, e),
+        _ => "segments.date DURING LAST_30_DAYS".to_string(),
+    };
+
+    let metrics_query = format!(
+        "SELECT \
+            campaign.id, \
+            geographic_view.location_type, \
+            segments.geo_target_most_specific_location, \
+            metrics.impressions, \
+            metrics.clicks, \
+            metrics.cost_micros, \
+            metrics.conversions \
+        FROM geographic_view \
+        WHERE campaign.id = {} AND {} \
+        ORDER BY metrics.cost_micros DESC \
+        LIMIT {}",
+        campaign, date_clause, limit
+    );
+    let metric_rows = client.search(customer_id, &metrics_query).await?;
+
+    let mut warnings: Vec<String> = Vec::new();
+
+    let mut ids: Vec<String> = metric_rows
+        .iter()
+        .filter_map(|row| {
+            row["segments"]["geoTargetMostSpecificLocation"]
+                .as_str()
+                .and_then(geo_id_from_resource)
+        })
+        .collect();
+    ids.sort();
+    ids.dedup();
+
+    let name_rows = if ids.is_empty() {
+        Vec::new()
+    } else {
+        let names_query = format!(
+            "SELECT \
+                geo_target_constant.id, \
+                geo_target_constant.name, \
+                geo_target_constant.canonical_name, \
+                geo_target_constant.target_type \
+            FROM geo_target_constant \
+            WHERE geo_target_constant.id IN ({})",
+            ids.join(", ")
+        );
+        match client.search(customer_id, &names_query).await {
+            Ok(rows) => rows,
+            Err(e) => {
+                warnings.push(format!("place names could not be read: {}", e));
+                Vec::new()
+            }
+        }
+    };
+
+    let criteria_query = format!(
+        "SELECT \
+            campaign_criterion.criterion_id, \
+            campaign_criterion.negative, \
+            campaign_criterion.bid_modifier, \
+            campaign_criterion.location.geo_target_constant \
+        FROM campaign_criterion \
+        WHERE campaign.id = {} AND campaign_criterion.type = LOCATION",
+        campaign
+    );
+    let criterion_rows = match client.search(customer_id, &criteria_query).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            warnings.push(format!(
+                "the campaign's location targets could not be read, so `targeting` is unknown: {}",
+                e
+            ));
+            Vec::new()
+        }
+    };
+    let targeting_known = !warnings.iter().any(|w| w.contains("location targets"));
+
+    let mut locations = merge_matched_locations(&metric_rows, &name_rows, &criterion_rows);
+    if !targeting_known {
+        for location in locations.iter_mut() {
+            location["targeting"] = json!("UNKNOWN");
+        }
+    }
+
+    let result = json!({
+        "campaign_id": campaign,
+        "matched_locations": locations,
+        "total_count": locations.len(),
+        "limit": limit,
+        "warnings": warnings,
+    });
+    serde_json::to_string_pretty(&result).map_err(Into::into)
+}
+
+/// Validate a campaign id is a bare positive integer.
+fn validate_campaign_id(campaign_id: &str) -> Result<String> {
+    let campaign = campaign_id.trim();
+    if campaign.is_empty() || !campaign.chars().all(|c| c.is_ascii_digit()) {
+        return Err(McpGoogleAdsError::Validation(format!(
+            "campaign_id must be numeric, got '{}'",
+            campaign_id
+        )));
+    }
+    Ok(campaign.to_string())
+}
+
 /// Parse a geo target id into its bare numeric form.
 ///
 /// Accepts the bare numeric id ("2276") or the full resource name
@@ -292,13 +523,8 @@ pub fn set_location_bid_modifier(
 ) -> Result<serde_json::Value> {
     check_blocked_operation("set_location_bid_modifier", &config.safety)?;
 
-    let campaign = campaign_id.trim();
-    if campaign.is_empty() || !campaign.chars().all(|c| c.is_ascii_digit()) {
-        return Err(McpGoogleAdsError::Validation(format!(
-            "campaign_id must be numeric, got '{}'",
-            campaign_id
-        )));
-    }
+    let campaign = validate_campaign_id(campaign_id)?;
+    let campaign = campaign.as_str();
     let geo_id = parse_geo_target_id(geo_target_id)?;
     let modifier = validate_bid_modifier(bid_modifier)?;
     let cid = GoogleAdsClient::normalize_customer_id(customer_id);
@@ -324,6 +550,79 @@ pub fn set_location_bid_modifier(
 
     let plan = ChangePlan::new(
         "set_location_bid_modifier".to_string(),
+        "campaign_criterion".to_string(),
+        format!("{}~{}", campaign, geo_id),
+        cid,
+        changes,
+        false,
+        operations,
+    );
+
+    let preview = plan.to_preview();
+    store_plan(plan);
+    Ok(preview)
+}
+
+/// Target a location in a campaign and set its bid adjustment in one step.
+///
+/// The API form of the Google Ads UI's "Matched locations → Add targets and
+/// set bid adjustment": it CREATES a positive `campaign_criterion` for
+/// `geo_target_id` carrying `bid_modifier`. Use it for a place that matched
+/// only because it sits inside a wider target (a suburb inside a targeted
+/// city); a place the campaign already targets takes
+/// [`set_location_bid_modifier`] instead, and Google rejects a duplicate.
+///
+/// Adding a target inside an existing one does not widen where the ads run.
+/// Adding one OUTSIDE every existing target does: the campaign starts serving
+/// there. Check with `get_matched_locations` first.
+///
+/// `bid_modifier` is a multiplier: 1.0 is no adjustment, 0.8 is −20%, 1.2 is
+/// +20%. Smart Bidding strategies (Maximize conversions, Target CPA, Target
+/// ROAS) are documented by Google as not using location bid adjustments; the
+/// criterion is still created and the adjustment stored.
+///
+/// Returns a [`ChangePlan`] preview that must be confirmed via
+/// `confirm_and_apply`. Reversible with `remove_geo_target`, so no double
+/// confirmation.
+pub fn add_location_target_with_bid_modifier(
+    config: &Config,
+    customer_id: &str,
+    campaign_id: &str,
+    geo_target_id: &str,
+    bid_modifier: f64,
+) -> Result<serde_json::Value> {
+    check_blocked_operation("add_location_target_with_bid_modifier", &config.safety)?;
+
+    let campaign = validate_campaign_id(campaign_id)?;
+    let geo_id = parse_geo_target_id(geo_target_id)?;
+    let modifier = validate_bid_modifier(bid_modifier)?;
+    let cid = GoogleAdsClient::normalize_customer_id(customer_id);
+    let campaign_resource = format!("customers/{}/campaigns/{}", cid, campaign);
+    let geo_target_constant = format!("geoTargetConstants/{}", geo_id);
+
+    let operations = vec![json!({
+        "campaignCriterionOperation": {
+            "create": {
+                "campaign": campaign_resource,
+                "negative": false,
+                "location": { "geoTargetConstant": geo_target_constant },
+                "bidModifier": modifier
+            }
+        }
+    })];
+
+    let changes = json!({
+        "campaign_id": campaign,
+        "geo_target_id": geo_id,
+        "geo_target_constant": geo_target_constant,
+        "criterion": format!("customers/{}/campaignCriteria/{}~{}", cid, campaign, geo_id),
+        "adds_location_target": true,
+        "bid_modifier": modifier,
+        "bid_adjustment": bid_modifier_pct(modifier),
+    });
+
+    let plan = ChangePlan::new(
+        "add_location_target_with_bid_modifier".to_string(),
         "campaign_criterion".to_string(),
         format!("{}~{}", campaign, geo_id),
         cid,
@@ -556,5 +855,124 @@ mod tests {
         assert_eq!(bid_modifier_pct(1.2), "+20%");
         assert_eq!(bid_modifier_pct(0.7), "-30%");
         assert_eq!(bid_modifier_pct(1.0), "0%");
+    }
+
+    #[test]
+    fn test_add_location_target_creates_a_positive_criterion_with_modifier() {
+        let config = Config::default();
+        let preview = add_location_target_with_bid_modifier(
+            &config,
+            "123-456-7890",
+            "111",
+            "geoTargetConstants/9240930",
+            1.2,
+        )
+        .expect("ok");
+        assert_eq!(
+            preview["operation"],
+            "add_location_target_with_bid_modifier"
+        );
+        assert_eq!(preview["requires_double_confirm"], false);
+        assert_eq!(preview["changes"]["bid_adjustment"], "+20%");
+        assert_eq!(preview["changes"]["adds_location_target"], true);
+        assert_eq!(
+            preview["changes"]["criterion"],
+            "customers/1234567890/campaignCriteria/111~9240930"
+        );
+
+        let plan_id = preview["plan_id"].as_str().expect("plan_id");
+        let plan = get_plan(plan_id).expect("stored");
+        remove_plan(plan_id);
+        let op = plan.mutate_operations[0]["campaignCriterionOperation"].clone();
+        assert!(op.get("update").is_none());
+        let create = &op["create"];
+        assert_eq!(create["campaign"], "customers/1234567890/campaigns/111");
+        assert_eq!(create["negative"], false);
+        assert_eq!(
+            create["location"]["geoTargetConstant"],
+            "geoTargetConstants/9240930"
+        );
+        assert_eq!(create["bidModifier"], 1.2);
+    }
+
+    #[test]
+    fn test_add_location_target_rejects_bad_input_and_blocking() {
+        let config = Config::default();
+        assert!(add_location_target_with_bid_modifier(&config, "1", "abc", "2036", 1.1).is_err());
+        assert!(add_location_target_with_bid_modifier(&config, "1", "111", "", 1.1).is_err());
+        assert!(add_location_target_with_bid_modifier(&config, "1", "111", "2036", 0.0).is_err());
+        assert!(add_location_target_with_bid_modifier(&config, "1", "111", "2036", 11.0).is_err());
+
+        let mut blocked = Config::default();
+        blocked.safety.blocked_operations =
+            vec!["add_location_target_with_bid_modifier".to_string()];
+        assert!(add_location_target_with_bid_modifier(&blocked, "1", "111", "2036", 1.1).is_err());
+    }
+
+    #[test]
+    fn test_merge_matched_locations_joins_names_and_targeting() {
+        let metrics = vec![
+            json!({"geographicView": {"locationType": "LOCATION_OF_PRESENCE"},
+                   "segments": {"geoTargetMostSpecificLocation": "geoTargetConstants/9240930"},
+                   "metrics": {"impressions": "120", "clicks": "19",
+                               "costMicros": "39000000", "conversions": 1.5}}),
+            json!({"geographicView": {"locationType": "LOCATION_OF_PRESENCE"},
+                   "segments": {"geoTargetMostSpecificLocation": "geoTargetConstants/1000676"},
+                   "metrics": {"impressions": "900", "clicks": "80",
+                               "costMicros": "250500000", "conversions": 20.0}}),
+            json!({"geographicView": {"locationType": "AREA_OF_INTEREST"},
+                   "segments": {"geoTargetMostSpecificLocation": "geoTargetConstants/555"},
+                   "metrics": {"impressions": "5", "clicks": "1",
+                               "costMicros": "3170000", "conversions": 0.0}}),
+            // A row with no location cannot be acted on and is dropped.
+            json!({"segments": {}, "metrics": {"clicks": "4"}}),
+        ];
+        let names = vec![
+            json!({"geoTargetConstant": {"id": "9240930", "name": "Kalamunda",
+                   "canonicalName": "Kalamunda,Western Australia,Australia",
+                   "targetType": "Neighborhood"}}),
+            json!({"geoTargetConstant": {"id": 1000676, "name": "Perth",
+                   "canonicalName": "Perth,Western Australia,Australia",
+                   "targetType": "City"}}),
+        ];
+        let criteria = vec![
+            // Targeted, no modifier set: REST omits the field.
+            json!({"campaignCriterion": {"criterionId": "1000676",
+                   "location": {"geoTargetConstant": "geoTargetConstants/1000676"}}}),
+            json!({"campaignCriterion": {"criterionId": "555", "negative": true,
+                   "location": {"geoTargetConstant": "geoTargetConstants/555"}}}),
+        ];
+
+        let merged = merge_matched_locations(&metrics, &names, &criteria);
+        assert_eq!(merged.len(), 3);
+
+        assert_eq!(merged[0]["geo_target_id"], "9240930");
+        assert_eq!(merged[0]["name"], "Kalamunda");
+        assert_eq!(merged[0]["targeting"], "NOT_A_TARGET");
+        assert_eq!(merged[0]["cost"], 39.0);
+        assert_eq!(merged[0]["clicks"], "19");
+        assert!(merged[0]["bid_modifier"].is_null());
+
+        assert_eq!(merged[1]["name"], "Perth");
+        assert_eq!(merged[1]["targeting"], "TARGETED");
+        assert!(merged[1]["bid_modifier"].is_null());
+        assert_eq!(merged[1]["cost"], 250.5);
+
+        assert_eq!(merged[2]["targeting"], "EXCLUDED");
+        assert_eq!(merged[2]["location_type"], "AREA_OF_INTEREST");
+        assert!(merged[2]["name"].is_null());
+    }
+
+    #[test]
+    fn test_merge_matched_locations_reports_a_set_bid_modifier() {
+        let metrics = vec![json!({
+            "segments": {"geoTargetMostSpecificLocation": "geoTargetConstants/42"},
+            "metrics": {"costMicros": 1500000}})];
+        let criteria = vec![json!({"campaignCriterion": {"bidModifier": 0.8,
+            "location": {"geoTargetConstant": "geoTargetConstants/42"}}})];
+        let merged = merge_matched_locations(&metrics, &[], &criteria);
+        assert_eq!(merged[0]["targeting"], "TARGETED");
+        assert_eq!(merged[0]["bid_modifier"], 0.8);
+        assert_eq!(merged[0]["cost"], 1.5);
     }
 }

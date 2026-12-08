@@ -239,6 +239,104 @@ pub fn remove_geo_target(
     Ok(preview)
 }
 
+/// Lowest and highest bid modifier Google Ads accepts on a criterion
+/// (−90% and +900%).
+pub const MIN_BID_MODIFIER: f64 = 0.1;
+pub const MAX_BID_MODIFIER: f64 = 10.0;
+
+/// Validate a bid modifier is a finite multiplier inside Google's accepted
+/// range. Refused rather than clamped: writing a different number from the one
+/// asked for is how a preview stops matching the account.
+pub fn validate_bid_modifier(bid_modifier: f64) -> Result<f64> {
+    if !bid_modifier.is_finite() || !(MIN_BID_MODIFIER..=MAX_BID_MODIFIER).contains(&bid_modifier) {
+        return Err(McpGoogleAdsError::Validation(format!(
+            "bid_modifier must be a multiplier between {} and {} (1.0 = no adjustment, \
+             0.8 = -20%, 1.2 = +20%), got {}",
+            MIN_BID_MODIFIER, MAX_BID_MODIFIER, bid_modifier
+        )));
+    }
+    Ok(bid_modifier)
+}
+
+/// Human-readable percentage for a bid modifier ("+20%", "-30%", "0%").
+pub fn bid_modifier_pct(bid_modifier: f64) -> String {
+    let pct = ((bid_modifier - 1.0) * 100.0).round() as i64;
+    if pct > 0 {
+        format!("+{}%", pct)
+    } else {
+        format!("{}%", pct)
+    }
+}
+
+/// Set the bid adjustment on a location a campaign already targets.
+///
+/// An update, never a create: it writes `bid_modifier` on the existing positive
+/// `campaign_criterion` for `geo_target_id` and nothing else — the field mask
+/// names that one field. A location the campaign does not target has no
+/// criterion to update, so Google rejects the mutate; adding the location would
+/// be a targeting change, not a bid change.
+///
+/// `bid_modifier` is a multiplier: 1.0 is no adjustment, 0.8 is −20%, 1.2 is
+/// +20%. Setting 1.0 is how a previous adjustment is undone. Smart bidding
+/// strategies that set bids per auction ignore location modifiers.
+///
+/// Returns a [`ChangePlan`] preview that must be confirmed via
+/// `confirm_and_apply`. Reversible (set the previous value), so no double
+/// confirmation.
+pub fn set_location_bid_modifier(
+    config: &Config,
+    customer_id: &str,
+    campaign_id: &str,
+    geo_target_id: &str,
+    bid_modifier: f64,
+) -> Result<serde_json::Value> {
+    check_blocked_operation("set_location_bid_modifier", &config.safety)?;
+
+    let campaign = campaign_id.trim();
+    if campaign.is_empty() || !campaign.chars().all(|c| c.is_ascii_digit()) {
+        return Err(McpGoogleAdsError::Validation(format!(
+            "campaign_id must be numeric, got '{}'",
+            campaign_id
+        )));
+    }
+    let geo_id = parse_geo_target_id(geo_target_id)?;
+    let modifier = validate_bid_modifier(bid_modifier)?;
+    let cid = GoogleAdsClient::normalize_customer_id(customer_id);
+    let criterion_resource = format!("customers/{}/campaignCriteria/{}~{}", cid, campaign, geo_id);
+
+    let operations = vec![json!({
+        "campaignCriterionOperation": {
+            "update": {
+                "resourceName": criterion_resource,
+                "bidModifier": modifier
+            },
+            "updateMask": "bidModifier"
+        }
+    })];
+
+    let changes = json!({
+        "campaign_id": campaign,
+        "geo_target_id": geo_id,
+        "criterion": criterion_resource,
+        "bid_modifier": modifier,
+        "bid_adjustment": bid_modifier_pct(modifier),
+    });
+
+    let plan = ChangePlan::new(
+        "set_location_bid_modifier".to_string(),
+        "campaign_criterion".to_string(),
+        format!("{}~{}", campaign, geo_id),
+        cid,
+        changes,
+        false,
+        operations,
+    );
+
+    let preview = plan.to_preview();
+    store_plan(plan);
+    Ok(preview)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,5 +483,78 @@ mod tests {
         let err = remove_geo_target(&config, "1234567890", "111", "2276")
             .expect_err("blocked operation rejected");
         assert!(err.to_string().contains("blocked"));
+    }
+
+    fn stored_update(preview: &serde_json::Value) -> serde_json::Value {
+        let plan_id = preview["plan_id"].as_str().expect("plan_id present");
+        let plan = get_plan(plan_id).expect("plan stored");
+        let op = plan
+            .mutate_operations
+            .first()
+            .expect("one mutate operation")
+            .clone();
+        remove_plan(plan_id);
+        op["campaignCriterionOperation"].clone()
+    }
+
+    #[test]
+    fn test_set_location_bid_modifier_updates_only_bid_modifier() {
+        let config = Config::default();
+        let preview = set_location_bid_modifier(
+            &config,
+            "123-456-7890",
+            "111",
+            "geoTargetConstants/2036",
+            0.8,
+        )
+        .expect("ok");
+
+        assert_eq!(preview["operation"], "set_location_bid_modifier");
+        assert_eq!(preview["requires_double_confirm"], false);
+        assert_eq!(preview["changes"]["bid_adjustment"], "-20%");
+
+        let op = stored_update(&preview);
+        assert_eq!(op["updateMask"], "bidModifier");
+        assert_eq!(
+            op["update"]["resourceName"],
+            "customers/1234567890/campaignCriteria/111~2036"
+        );
+        assert_eq!(op["update"]["bidModifier"], 0.8);
+        // An update, never a create: nothing can add a location.
+        assert!(op.get("create").is_none());
+        assert_eq!(op["update"].as_object().map(|o| o.len()), Some(2));
+    }
+
+    #[test]
+    fn test_set_location_bid_modifier_rejects_out_of_range() {
+        let config = Config::default();
+        for bad in [0.0, 0.05, 10.5, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                set_location_bid_modifier(&config, "1234567890", "111", "2036", bad).is_err(),
+                "{} should be rejected",
+                bad
+            );
+        }
+    }
+
+    #[test]
+    fn test_set_location_bid_modifier_rejects_bad_ids() {
+        let config = Config::default();
+        assert!(set_location_bid_modifier(&config, "1234567890", "abc", "2036", 1.1).is_err());
+        assert!(set_location_bid_modifier(&config, "1234567890", "111", "", 1.1).is_err());
+    }
+
+    #[test]
+    fn test_set_location_bid_modifier_blocked() {
+        let mut config = Config::default();
+        config.safety.blocked_operations = vec!["set_location_bid_modifier".to_string()];
+        assert!(set_location_bid_modifier(&config, "1234567890", "111", "2036", 1.1).is_err());
+    }
+
+    #[test]
+    fn test_bid_modifier_pct() {
+        assert_eq!(bid_modifier_pct(1.2), "+20%");
+        assert_eq!(bid_modifier_pct(0.7), "-30%");
+        assert_eq!(bid_modifier_pct(1.0), "0%");
     }
 }

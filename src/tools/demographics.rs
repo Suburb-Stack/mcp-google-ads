@@ -275,6 +275,75 @@ pub fn remove_demographic_criterion(
     Ok(preview)
 }
 
+/// Set the bid adjustment on a demographic tier of an ad group.
+///
+/// An update, never a create: it writes `bid_modifier` on the existing
+/// `ad_group_criterion` for the tier and nothing else — the field mask names
+/// that one field, so the tier, its status and whether it is negative cannot be
+/// altered. A tier with no criterion row of its own (the API default for an
+/// untouched ad group) has nothing to update and Google rejects the mutate;
+/// read the rows with `get_demographics` first. A modifier on a *negative* row
+/// is meaningless — the tier is excluded outright.
+///
+/// `criterion_id` is the fixed ID for the tier, as in
+/// [`remove_demographic_criterion`]. `bid_modifier` is a multiplier: 1.0 is no
+/// adjustment, 0.8 is −20%, 1.2 is +20%. Setting 1.0 is how a previous
+/// adjustment is undone.
+///
+/// Returns a [`ChangePlan`] preview to be confirmed via `confirm_and_apply`.
+/// Reversible (set the previous value), so no double confirmation.
+pub fn set_demographic_bid_modifier(
+    config: &Config,
+    customer_id: &str,
+    ad_group_id: &str,
+    criterion_id: &str,
+    bid_modifier: f64,
+) -> Result<serde_json::Value> {
+    check_blocked_operation("set_demographic_bid_modifier", &config.safety)?;
+
+    let ad_group = validate_numeric_id("ad_group_id", ad_group_id)?;
+    let criterion = validate_numeric_id("criterion_id", criterion_id)?;
+    let modifier = crate::tools::geo::validate_bid_modifier(bid_modifier)?;
+
+    let cid = GoogleAdsClient::normalize_customer_id(customer_id);
+    let resource = format!(
+        "customers/{}/adGroupCriteria/{}~{}",
+        cid, ad_group, criterion
+    );
+
+    let operations = vec![json!({
+        "adGroupCriterionOperation": {
+            "update": {
+                "resourceName": resource,
+                "bidModifier": modifier
+            },
+            "updateMask": "bidModifier"
+        }
+    })];
+
+    let changes = json!({
+        "ad_group_id": ad_group,
+        "criterion_id": criterion,
+        "criterion": resource,
+        "bid_modifier": modifier,
+        "bid_adjustment": crate::tools::geo::bid_modifier_pct(modifier),
+    });
+
+    let plan = ChangePlan::new(
+        "set_demographic_bid_modifier".to_string(),
+        "ad_group_criterion".to_string(),
+        format!("{}~{}", ad_group, criterion),
+        cid,
+        changes,
+        false,
+        operations,
+    );
+
+    let preview = plan.to_preview();
+    store_plan(plan);
+    Ok(preview)
+}
+
 /// Read the demographic criteria currently on an account's ad groups.
 ///
 /// Returns both positive and negative rows — the `negative` flag distinguishes
@@ -562,5 +631,44 @@ mod tests {
             remove_demographic_criterion(&config, "1234567890", "111", "INCOME_RANGE_UNDETERMINED")
                 .expect_err("rejected");
         assert!(err.to_string().contains("numeric"));
+    }
+
+    #[test]
+    fn test_set_demographic_bid_modifier_updates_only_bid_modifier() {
+        let config = Config::default();
+        let preview = set_demographic_bid_modifier(&config, "123-456-7890", "222", "503001", 1.2)
+            .expect("ok");
+        assert_eq!(preview["operation"], "set_demographic_bid_modifier");
+        assert_eq!(preview["requires_double_confirm"], false);
+        assert_eq!(preview["changes"]["bid_adjustment"], "+20%");
+
+        let plan_id = preview["plan_id"].as_str().expect("plan_id");
+        let plan = crate::safety::preview::get_plan(plan_id).expect("stored");
+        crate::safety::preview::remove_plan(plan_id);
+        let op = plan.mutate_operations[0]["adGroupCriterionOperation"].clone();
+        assert_eq!(op["updateMask"], "bidModifier");
+        assert_eq!(
+            op["update"]["resourceName"],
+            "customers/1234567890/adGroupCriteria/222~503001"
+        );
+        assert_eq!(op["update"]["bidModifier"], 1.2);
+        assert!(op.get("create").is_none());
+        assert_eq!(op["update"].as_object().map(|o| o.len()), Some(2));
+    }
+
+    #[test]
+    fn test_set_demographic_bid_modifier_rejects_bad_input() {
+        let config = Config::default();
+        assert!(set_demographic_bid_modifier(&config, "1", "222", "503001", 0.0).is_err());
+        assert!(set_demographic_bid_modifier(&config, "1", "222", "503001", 11.0).is_err());
+        assert!(set_demographic_bid_modifier(&config, "1", "x", "503001", 1.1).is_err());
+        assert!(set_demographic_bid_modifier(&config, "1", "222", "", 1.1).is_err());
+    }
+
+    #[test]
+    fn test_set_demographic_bid_modifier_blocked() {
+        let mut config = Config::default();
+        config.safety.blocked_operations = vec!["set_demographic_bid_modifier".to_string()];
+        assert!(set_demographic_bid_modifier(&config, "1", "222", "503001", 1.1).is_err());
     }
 }

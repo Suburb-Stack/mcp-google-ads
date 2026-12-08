@@ -89,7 +89,7 @@ An MCP server that gives Claude full read + write access to Google Ads accounts 
 
 ## Features
 
-- **65 tools** - Campaign management, RSA ads, keywords, extensions, PMax, audiences, bidding, scheduling, keyword planner, conversions, geo targeting, policy
+- **67 tools** - Campaign management, RSA ads, keywords, extensions, PMax, audiences, bidding, scheduling, keyword planner, conversions, geo targeting, policy
 - **Two-step safety** - All mutations return a preview; nothing executes until you confirm
 - **Budget guardrails** - Configurable daily budget cap, bid increase limits, broad+manual CPC blocker
 - **Audit logging** - Every mutation logged to a local JSON file with timestamp and dry-run status
@@ -159,7 +159,7 @@ All configuration is via environment variables. No config files.
 
 ## Tools
 
-### Read (19 tools)
+### Read (20 tools)
 
 | Tool | Description |
 |------|-------------|
@@ -176,6 +176,7 @@ All configuration is via environment variables. No config files.
 | `run_gaql` | Execute arbitrary GAQL queries (json/table/csv) |
 | `search_geo_targets` | Find location IDs for geo-targeting |
 | `get_geo_performance` | Performance breakdown by location |
+| `get_matched_locations` | Matched locations for a campaign at suburb/postcode level, with names, metrics and whether each is targeted, excluded or not a target |
 | `list_recommendations` | Active Google Ads recommendations |
 | `list_extensions` | List campaign extensions (sitelinks, callouts, snippets) |
 | `discover_keywords` | Keyword ideas from seed keywords (Keyword Planner) |
@@ -183,7 +184,7 @@ All configuration is via environment variables. No config files.
 | `get_policy_issues` | Disapproved or limited ads and policy violations |
 | `get_conversion_actions` | Conversion actions configured in the account |
 
-### Write (41 tools)
+### Write (42 tools)
 
 All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` to execute.
 
@@ -193,6 +194,7 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | `update_campaign` | Modify budget, bidding, targeting |
 | `exclude_geo_target` | Exclude a location from a campaign (negative location criterion) |
 | `remove_geo_target` | Remove a positively-targeted location from a campaign (destructive) |
+| `add_location_target_with_bid_modifier` | Target a matched location (e.g. a suburb inside a targeted city) and set its bid adjustment in one step |
 | `set_location_bid_modifier` | Set the bid adjustment on a location a campaign already targets |
 | `set_demographic_bid_modifier` | Set the bid adjustment on an age, gender or income tier of an ad group |
 | `set_campaign_geo_target_type` | Set a campaign's geo target type (`PRESENCE` vs `PRESENCE_OR_INTEREST`) for positive and/or negative targeting |

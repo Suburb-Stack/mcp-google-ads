@@ -5,6 +5,19 @@ All notable changes to `mcp-google-ads` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0-suburbstack.2] - 2026-12-08
+
+### Added
+
+- `get_matched_locations` reports where a campaign's ads actually showed at the
+  most specific place recorded, with each place's name, its metrics, and
+  whether the campaign targets it, excludes it, or matched it only inside a
+  wider target. The name and targeting lookups are best effort and a failure
+  is reported under `warnings` rather than hiding the metrics.
+- `add_location_target_with_bid_modifier` creates a positive location criterion
+  carrying a bid modifier: the API form of the UI's "Add targets and set bid
+  adjustment" on a matched location. Reversible with `remove_geo_target`.
+
 ## [0.13.0-suburbstack.1] - 2026-12-08
 
 Suburb Stack fork release, based on upstream 0.13.0.

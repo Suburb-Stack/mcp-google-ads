@@ -5,6 +5,20 @@ All notable changes to `mcp-google-ads` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0-suburbstack.1] - 2026-12-08
+
+Suburb Stack fork release, based on upstream 0.13.0.
+
+### Added
+
+- `set_location_bid_modifier` sets the bid adjustment on a location a campaign
+  already targets, and `set_demographic_bid_modifier` does the same for an age,
+  gender or income tier of an ad group. Both are updates whose field mask names
+  `bidModifier` alone, so neither can add a location, create a tier or change
+  whether a row is negative. The multiplier is refused outside Google's 0.1 to
+  10.0 range rather than clamped. Both are reversible by setting the previous
+  value and go through `confirm_and_apply` like every other write.
+
 ## [0.13.0] - 2026-08-24
 
 ### Added

@@ -344,6 +344,40 @@ pub struct RemoveDemographicCriterionToolParams {
     pub criterion_id: String,
 }
 
+/// Parameters for setting a location bid modifier on a campaign.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetLocationBidModifierToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// The campaign ID that already targets the location.
+    pub campaign_id: String,
+    /// Geo target constant ID of the targeted location — bare numeric ("2036")
+    /// or full resource name ("geoTargetConstants/2036").
+    pub geo_target_id: String,
+    /// Bid multiplier between 0.1 and 10.0: 1.0 = no adjustment, 0.8 = -20%,
+    /// 1.2 = +20%. Set 1.0 to undo a previous adjustment.
+    pub bid_modifier: f64,
+}
+
+/// Parameters for setting a demographic bid modifier on an ad group.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetDemographicBidModifierToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// The ad group ID holding the demographic criterion.
+    pub ad_group_id: String,
+    /// Fixed criterion ID of the tier — read it from `get_demographics`.
+    /// Income: 510000 Unknown, 510001 lower 50%, 510002-510006 upward.
+    /// Age: 503001-503006 by bracket, 503999 Unknown.
+    /// Gender: 10 male, 11 female, 20 unknown.
+    pub criterion_id: String,
+    /// Bid multiplier between 0.1 and 10.0: 1.0 = no adjustment, 0.8 = -20%,
+    /// 1.2 = +20%. Set 1.0 to undo a previous adjustment.
+    pub bid_modifier: f64,
+}
+
 /// Parameters for reading demographic criteria.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1538,6 +1572,56 @@ impl GoogleAdsMcp {
         ) {
             Ok(preview) => preview.to_string(),
             Err(e) => serde_json::json!({"error": e.to_string()}).to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Set the bid adjustment on a location a campaign already targets (updates bid_modifier on the existing positive location criterion; never adds a location). bid_modifier is a multiplier between 0.1 and 10.0: 1.0 = no adjustment, 0.8 = -20%, 1.2 = +20%. Read the current value first (run_gaql on campaign_criterion.bid_modifier) so it can be restored. Ignored by smart bidding strategies that set bids per auction. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn set_location_bid_modifier(
+        &self,
+        Parameters(params): Parameters<SetLocationBidModifierToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+
+        match tools::geo::set_location_bid_modifier(
+            &config,
+            &cid,
+            &params.campaign_id,
+            &params.geo_target_id,
+            params.bid_modifier,
+        ) {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Set the bid adjustment on a demographic tier (age bracket, gender or income band) of an ad group (updates bid_modifier on the existing criterion row; never creates or excludes a tier). bid_modifier is a multiplier between 0.1 and 10.0: 1.0 = no adjustment, 0.8 = -20%, 1.2 = +20%. Read the row and its current value with get_demographics first so it can be restored. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn set_demographic_bid_modifier(
+        &self,
+        Parameters(params): Parameters<SetDemographicBidModifierToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+
+        match tools::demographics::set_demographic_bid_modifier(
+            &config,
+            &cid,
+            &params.ad_group_id,
+            &params.criterion_id,
+            params.bid_modifier,
+        ) {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
         }
     }
 

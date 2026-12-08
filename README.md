@@ -89,7 +89,7 @@ An MCP server that gives Claude full read + write access to Google Ads accounts 
 
 ## Features
 
-- **67 tools** - Campaign management, RSA ads, keywords, extensions, PMax, audiences, bidding, scheduling, keyword planner, conversions, geo targeting, policy
+- **68 tools** - Campaign management, RSA ads, keywords, extensions, PMax, audiences, bidding, scheduling, keyword planner, conversions, geo targeting, policy
 - **Two-step safety** - All mutations return a preview; nothing executes until you confirm
 - **Budget guardrails** - Configurable daily budget cap, bid increase limits, broad+manual CPC blocker
 - **Audit logging** - Every mutation logged to a local JSON file with timestamp and dry-run status
@@ -184,7 +184,7 @@ All configuration is via environment variables. No config files.
 | `get_policy_issues` | Disapproved or limited ads and policy violations |
 | `get_conversion_actions` | Conversion actions configured in the account |
 
-### Write (42 tools)
+### Write (43 tools)
 
 All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` to execute.
 
@@ -196,6 +196,7 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | `remove_geo_target` | Remove a positively-targeted location from a campaign (destructive) |
 | `add_location_target_with_bid_modifier` | Target a matched location (e.g. a suburb inside a targeted city) and set its bid adjustment in one step |
 | `set_location_bid_modifier` | Set the bid adjustment on a location a campaign already targets |
+| `add_demographic_bid_modifier` | Give an age, gender or income tier its own row in an ad group with a bid adjustment |
 | `set_demographic_bid_modifier` | Set the bid adjustment on an age, gender or income tier of an ad group |
 | `set_campaign_geo_target_type` | Set a campaign's geo target type (`PRESENCE` vs `PRESENCE_OR_INTEREST`) for positive and/or negative targeting |
 | `draft_responsive_search_ad` | Create RSA (3-15 headlines, 2-4 descriptions). Defaults to PAUSED; pass `status: "ENABLED"` to opt out. |

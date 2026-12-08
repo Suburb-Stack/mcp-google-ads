@@ -392,6 +392,26 @@ pub struct SetLocationBidModifierToolParams {
     pub bid_modifier: f64,
 }
 
+/// Parameters for giving a demographic tier its own row with a bid modifier.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddDemographicBidModifierToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// The ad group to add the tier's row to.
+    pub ad_group_id: String,
+    /// Household income band, e.g. "INCOME_RANGE_0_50". Give exactly one of
+    /// income_range, age_range and gender.
+    pub income_range: Option<models::IncomeRange>,
+    /// Age bracket, e.g. "AGE_RANGE_65_UP".
+    pub age_range: Option<models::AgeRange>,
+    /// Gender tier.
+    pub gender: Option<models::Gender>,
+    /// Bid multiplier between 0.1 and 10.0: 1.0 = no adjustment, 0.8 = -20%,
+    /// 1.2 = +20%.
+    pub bid_modifier: f64,
+}
+
 /// Parameters for setting a demographic bid modifier on an ad group.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1701,6 +1721,33 @@ impl GoogleAdsMcp {
             &cid,
             &params.ad_group_id,
             &params.criterion_id,
+            params.bid_modifier,
+        ) {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Give a demographic tier (one age bracket, gender or income band) of an ad group its own row with a bid adjustment. Use when get_demographics shows NO row for that tier in the ad group, which is the default for an untouched ad group; a tier that already has a positive row takes set_demographic_bid_modifier instead. Give exactly one of income_range, age_range and gender. bid_modifier is a multiplier between 0.1 and 10.0: 1.0 = no adjustment, 0.8 = -20%, 1.2 = +20%. Google documents Smart Bidding strategies as not using demographic bid adjustments. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn add_demographic_bid_modifier(
+        &self,
+        Parameters(params): Parameters<AddDemographicBidModifierToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+
+        match tools::demographics::add_demographic_bid_modifier(
+            &config,
+            &cid,
+            &params.ad_group_id,
+            params.income_range,
+            params.age_range,
+            params.gender,
             params.bid_modifier,
         ) {
             Ok(preview) => preview.to_string(),

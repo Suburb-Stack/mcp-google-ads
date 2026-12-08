@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whether the campaign targets it, excludes it, or matched it only inside a
   wider target. The name and targeting lookups are best effort and a failure
   is reported under `warnings` rather than hiding the metrics.
+- `add_demographic_bid_modifier` creates the positive row for one age, gender
+  or income tier of an ad group carrying a bid modifier. An untouched ad group
+  has no demographic rows, so there was nothing for
+  `set_demographic_bid_modifier` to update.
 - `add_location_target_with_bid_modifier` creates a positive location criterion
   carrying a bid modifier: the API form of the UI's "Add targets and set bid
   adjustment" on a matched location. Reversible with `remove_geo_target`.

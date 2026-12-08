@@ -344,6 +344,93 @@ pub fn set_demographic_bid_modifier(
     Ok(preview)
 }
 
+/// Give a demographic tier of an ad group its own row with a bid adjustment.
+///
+/// An untouched ad group has no demographic rows at all — it serves to every
+/// tier — so [`set_demographic_bid_modifier`], which updates a row, has
+/// nothing to update there. This CREATES the positive `ad_group_criterion` for
+/// one tier carrying `bid_modifier`. A tier that already has a row (positive
+/// or negative) is rejected by Google as a duplicate: adjust a positive one
+/// with [`set_demographic_bid_modifier`], and remove a negative one first.
+///
+/// Exactly one of `income_range`, `age_range` and `gender` names the tier.
+/// The criterion is created by type, so Google assigns the tier's fixed ID.
+///
+/// `bid_modifier` is a multiplier: 1.0 is no adjustment, 0.8 is −20%, 1.2 is
+/// +20%. Google documents Smart Bidding strategies as not using demographic
+/// bid adjustments; the row is still created and the adjustment stored.
+///
+/// Returns a [`ChangePlan`] preview to be confirmed via `confirm_and_apply`.
+/// Reversible (set the modifier back, or remove the row), so no double
+/// confirmation.
+pub fn add_demographic_bid_modifier(
+    config: &Config,
+    customer_id: &str,
+    ad_group_id: &str,
+    income_range: Option<IncomeRange>,
+    age_range: Option<AgeRange>,
+    gender: Option<Gender>,
+    bid_modifier: f64,
+) -> Result<serde_json::Value> {
+    check_blocked_operation("add_demographic_bid_modifier", &config.safety)?;
+
+    let ad_group = validate_numeric_id("ad_group_id", ad_group_id)?;
+    let modifier = crate::tools::geo::validate_bid_modifier(bid_modifier)?;
+
+    let (field, type_value, criterion_id) = match (income_range, age_range, gender) {
+        (Some(band), None, None) => ("incomeRange", band.as_api_str(), band.criterion_id()),
+        (None, Some(age), None) => ("ageRange", age.as_api_str(), age.criterion_id()),
+        (None, None, Some(g)) => ("gender", g.as_api_str(), g.criterion_id()),
+        _ => {
+            return Err(McpGoogleAdsError::Validation(
+                "name exactly one tier: one of income_range, age_range or gender".to_string(),
+            ))
+        }
+    };
+
+    let cid = GoogleAdsClient::normalize_customer_id(customer_id);
+    let ad_group_resource = format!("customers/{}/adGroups/{}", cid, ad_group);
+    let resource = format!(
+        "customers/{}/adGroupCriteria/{}~{}",
+        cid, ad_group, criterion_id
+    );
+
+    let mut create = serde_json::Map::new();
+    create.insert("adGroup".to_string(), json!(ad_group_resource));
+    create.insert("negative".to_string(), json!(false));
+    create.insert(field.to_string(), json!({ "type": type_value }));
+    create.insert("bidModifier".to_string(), json!(modifier));
+
+    let operations = vec![json!({
+        "adGroupCriterionOperation": { "create": serde_json::Value::Object(create) }
+    })];
+
+    let changes = json!({
+        "ad_group_id": ad_group,
+        "dimension": field,
+        "tier": type_value,
+        "criterion_id": criterion_id.to_string(),
+        "criterion": resource,
+        "adds_demographic_row": true,
+        "bid_modifier": modifier,
+        "bid_adjustment": crate::tools::geo::bid_modifier_pct(modifier),
+    });
+
+    let plan = ChangePlan::new(
+        "add_demographic_bid_modifier".to_string(),
+        "ad_group_criterion".to_string(),
+        format!("{}~{}", ad_group, criterion_id),
+        cid,
+        changes,
+        false,
+        operations,
+    );
+
+    let preview = plan.to_preview();
+    store_plan(plan);
+    Ok(preview)
+}
+
 /// Read the demographic criteria currently on an account's ad groups.
 ///
 /// Returns both positive and negative rows — the `negative` flag distinguishes
@@ -670,5 +757,103 @@ mod tests {
         let mut config = Config::default();
         config.safety.blocked_operations = vec!["set_demographic_bid_modifier".to_string()];
         assert!(set_demographic_bid_modifier(&config, "1", "222", "503001", 1.1).is_err());
+    }
+
+    #[test]
+    fn test_add_demographic_bid_modifier_creates_a_positive_row() {
+        let config = Config::default();
+        let preview = add_demographic_bid_modifier(
+            &config,
+            "123-456-7890",
+            "222",
+            None,
+            Some(AgeRange::AgeRange65Up),
+            None,
+            0.8,
+        )
+        .expect("ok");
+        assert_eq!(preview["operation"], "add_demographic_bid_modifier");
+        assert_eq!(preview["requires_double_confirm"], false);
+        assert_eq!(preview["changes"]["bid_adjustment"], "-20%");
+        assert_eq!(preview["changes"]["tier"], "AGE_RANGE_65_UP");
+        assert_eq!(
+            preview["changes"]["criterion"],
+            format!(
+                "customers/1234567890/adGroupCriteria/222~{}",
+                AgeRange::AgeRange65Up.criterion_id()
+            )
+        );
+
+        let plan_id = preview["plan_id"].as_str().expect("plan_id");
+        let plan = crate::safety::preview::get_plan(plan_id).expect("stored");
+        crate::safety::preview::remove_plan(plan_id);
+        let op = plan.mutate_operations[0]["adGroupCriterionOperation"].clone();
+        assert!(op.get("update").is_none());
+        let create = &op["create"];
+        assert_eq!(create["adGroup"], "customers/1234567890/adGroups/222");
+        assert_eq!(create["negative"], false);
+        assert_eq!(create["ageRange"]["type"], "AGE_RANGE_65_UP");
+        assert_eq!(create["bidModifier"], 0.8);
+        assert!(create.get("incomeRange").is_none() && create.get("gender").is_none());
+    }
+
+    #[test]
+    fn test_add_demographic_bid_modifier_each_dimension() {
+        let config = Config::default();
+        let income = add_demographic_bid_modifier(
+            &config,
+            "1",
+            "222",
+            Some(IncomeRange::IncomeRange0_50),
+            None,
+            None,
+            0.9,
+        )
+        .expect("ok");
+        assert_eq!(income["changes"]["dimension"], "incomeRange");
+        assert_eq!(income["changes"]["criterion_id"], "510001");
+        let gender = add_demographic_bid_modifier(
+            &config,
+            "1",
+            "222",
+            None,
+            None,
+            Some(Gender::GenderFemale),
+            1.1,
+        )
+        .expect("ok");
+        assert_eq!(gender["changes"]["dimension"], "gender");
+        assert_eq!(gender["changes"]["criterion_id"], "11");
+        for preview in [income, gender] {
+            crate::safety::preview::remove_plan(preview["plan_id"].as_str().expect("id"));
+        }
+    }
+
+    #[test]
+    fn test_add_demographic_bid_modifier_needs_exactly_one_tier() {
+        let config = Config::default();
+        assert!(add_demographic_bid_modifier(&config, "1", "222", None, None, None, 0.9).is_err());
+        assert!(add_demographic_bid_modifier(
+            &config,
+            "1",
+            "222",
+            Some(IncomeRange::IncomeRange0_50),
+            Some(AgeRange::AgeRange65Up),
+            None,
+            0.9,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn test_add_demographic_bid_modifier_rejects_bad_input_and_blocking() {
+        let config = Config::default();
+        let age = Some(AgeRange::AgeRange65Up);
+        assert!(add_demographic_bid_modifier(&config, "1", "x", None, age, None, 0.9).is_err());
+        assert!(add_demographic_bid_modifier(&config, "1", "222", None, age, None, 0.0).is_err());
+        assert!(add_demographic_bid_modifier(&config, "1", "222", None, age, None, 11.0).is_err());
+        let mut blocked = Config::default();
+        blocked.safety.blocked_operations = vec!["add_demographic_bid_modifier".to_string()];
+        assert!(add_demographic_bid_modifier(&blocked, "1", "222", None, age, None, 0.9).is_err());
     }
 }

@@ -29,14 +29,76 @@ pub struct CreatePmaxCampaignParams<'a> {
     pub geo_target_ids: Vec<String>,
     /// Radius targets, exclusions and the location option.
     pub locations: CampaignLocations,
+    /// Image assets that already exist in the account, by asset ID.
+    pub images: PmaxImageAssets,
+    /// Brand Guidelines. `None` is Google's own default for a new campaign: on.
+    pub brand_guidelines_enabled: Option<bool>,
     pub start_paused: bool,
+}
+
+/// The image assets a Performance Max campaign is created with. Each is the
+/// ID of an asset already in the account (`upload_image_asset`, applied):
+/// Google wants the asset group and its minimum assets in one request, so
+/// images cannot be linked afterwards.
+#[derive(Debug, Clone, Default)]
+pub struct PmaxImageAssets {
+    /// Landscape images, 1.91:1. 1 to 20.
+    pub marketing_image_asset_ids: Vec<String>,
+    /// Square images, 1:1. 1 to 20.
+    pub square_marketing_image_asset_ids: Vec<String>,
+    /// Portrait images, 4:5. Up to 20, optional.
+    pub portrait_marketing_image_asset_ids: Vec<String>,
+    /// Square logos, 1:1. 1 to 5.
+    pub logo_asset_ids: Vec<String>,
+    /// Landscape logos, 4:1. Optional.
+    pub landscape_logo_asset_ids: Vec<String>,
+}
+
+/// An asset ID as a bare number, from "123" or "customers/1/assets/123".
+fn parse_asset_id(asset_id: &str, param: &str) -> Result<String> {
+    let trimmed = asset_id.trim();
+    let id = trimmed.rsplit("/assets/").next().unwrap_or(trimmed);
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+        return Err(McpGoogleAdsError::Validation(format!(
+            "{} takes the numeric IDs of image assets already in the account \
+             (upload each with upload_image_asset and apply it first), got '{}'",
+            param, asset_id
+        )));
+    }
+    Ok(id.to_string())
+}
+
+/// Parse one list of asset IDs and hold it to Google's count for its role.
+fn parse_asset_ids(ids: &[String], param: &str, min: usize, max: usize) -> Result<Vec<String>> {
+    if ids.len() < min || ids.len() > max {
+        return Err(McpGoogleAdsError::Validation(format!(
+            "PMax requires {}-{} {}, got {}. Google creates the asset group only \
+             with its images in the same request: upload each with upload_image_asset, \
+             apply it, and pass the asset IDs here.",
+            min,
+            max,
+            param,
+            ids.len()
+        )));
+    }
+    ids.iter().map(|id| parse_asset_id(id, param)).collect()
 }
 
 /// Create a Performance Max campaign as an atomic batch.
 ///
 /// Uses temporary resource IDs: -1 for budget, -2 for campaign, -3 for asset group.
-/// Text assets (headlines, long headlines, descriptions) are created and linked to the asset group.
-/// Image assets require separate upload via `upload_image_asset`.
+/// Text assets (headlines, long headlines, descriptions, business name) are
+/// created in the request. Images and logos are assets already in the account
+/// (`upload_image_asset`), named by ID, and linked in the same request: Google
+/// refuses an asset group created without its minimum images.
+///
+/// Brand Guidelines (on unless `brand_guidelines_enabled` is `Some(false)`,
+/// as for any new campaign at Google): the business name and the logos are
+/// linked to the campaign. Off, they are linked to the asset group.
+///
+/// Operation order follows Google's guidance: budget, campaign, location
+/// criteria, every asset create, campaign assets, the asset group, then every
+/// asset group link, so nothing is referenced before it is created.
 ///
 /// Validations:
 /// - 3-15 headlines (max 30 chars each)
@@ -45,6 +107,8 @@ pub struct CreatePmaxCampaignParams<'a> {
 /// - business_name max 25 chars
 /// - budget cap check
 /// - at least one final URL
+/// - 1-20 landscape and 1-20 square images, 1-5 logos (5 logos of both shapes
+///   in all under Brand Guidelines)
 /// - geo target IDs numeric, proximity targets within Google's ranges
 ///
 /// Returns a ChangePlan preview that must be confirmed via `confirm_and_apply`.
@@ -107,6 +171,41 @@ pub fn create_pmax_campaign(params: &CreatePmaxCampaignParams) -> Result<serde_j
 
     params.locations.validate(&params.geo_target_ids)?;
 
+    let images = &params.images;
+    let marketing_images = parse_asset_ids(
+        &images.marketing_image_asset_ids,
+        "marketing_image_asset_ids (landscape 1.91:1)",
+        1,
+        20,
+    )?;
+    let square_images = parse_asset_ids(
+        &images.square_marketing_image_asset_ids,
+        "square_marketing_image_asset_ids (1:1)",
+        1,
+        20,
+    )?;
+    let portrait_images = parse_asset_ids(
+        &images.portrait_marketing_image_asset_ids,
+        "portrait_marketing_image_asset_ids (4:5)",
+        0,
+        20,
+    )?;
+    let logos = parse_asset_ids(&images.logo_asset_ids, "logo_asset_ids (1:1)", 1, 5)?;
+    let landscape_logos = parse_asset_ids(
+        &images.landscape_logo_asset_ids,
+        "landscape_logo_asset_ids (4:1)",
+        0,
+        20,
+    )?;
+    let brand_guidelines = params.brand_guidelines_enabled.unwrap_or(true);
+    if brand_guidelines && logos.len() + landscape_logos.len() > 5 {
+        return Err(McpGoogleAdsError::Validation(format!(
+            "With Brand Guidelines on, a campaign takes at most 5 logos in all \
+             (logo_asset_ids plus landscape_logo_asset_ids), got {}",
+            logos.len() + landscape_logos.len()
+        )));
+    }
+
     let cid = crate::client::GoogleAdsClient::normalize_customer_id(params.customer_id);
     let mut operations: Vec<serde_json::Value> = Vec::new();
 
@@ -143,6 +242,10 @@ pub fn create_pmax_campaign(params: &CreatePmaxCampaignParams) -> Result<serde_j
         // Required on every campaign create since the EU political ads
         // regulation; omitting it fails with fieldError=REQUIRED.
         "containsEuPoliticalAdvertising": "DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING",
+        // Always stated. Left out, Google turns Brand Guidelines on for a new
+        // campaign and then refuses the create for want of campaign-level
+        // brand assets; it cannot be changed afterwards.
+        "brandGuidelinesEnabled": brand_guidelines,
         "resourceName": campaign_resource
     });
 
@@ -195,10 +298,103 @@ pub fn create_pmax_campaign(params: &CreatePmaxCampaignParams) -> Result<serde_j
     // 3b. Radius targets and excluded locations
     operations.extend(params.locations.criterion_operations(&campaign_resource));
 
-    // 4. Asset group (temp resource ID -3) — inherits the campaign-level
+    // 4. Text assets. Every asset create comes before any link (Google's
+    // "all AssetOperations before all AssetGroupAssetOperations").
+    let asset_group_resource = format!("customers/{}/assetGroups/-3", cid);
+    let asset_resource_for = |asset_id: &str| format!("customers/{}/assets/{}", cid, asset_id);
+    let mut campaign_links: Vec<serde_json::Value> = Vec::new();
+    let mut asset_group_links: Vec<serde_json::Value> = Vec::new();
+    let campaign_link = |asset: &str, field_type: &str| {
+        json!({
+            "campaignAssetOperation": {
+                "create": {
+                    "campaign": campaign_resource,
+                    "asset": asset,
+                    "fieldType": field_type
+                }
+            }
+        })
+    };
+    let asset_group_link = |asset: &str, field_type: &str| {
+        json!({
+            "assetGroupAssetOperation": {
+                "create": {
+                    "assetGroup": asset_group_resource,
+                    "asset": asset,
+                    "fieldType": field_type
+                }
+            }
+        })
+    };
+
+    let mut temp_asset_id: i64 = -100;
+    let text_assets = params
+        .headlines
+        .iter()
+        .map(|t| (t.as_str(), "HEADLINE"))
+        .chain(
+            params
+                .long_headlines
+                .iter()
+                .map(|t| (t.as_str(), "LONG_HEADLINE")),
+        )
+        .chain(
+            params
+                .descriptions
+                .iter()
+                .map(|t| (t.as_str(), "DESCRIPTION")),
+        )
+        .chain(std::iter::once((params.business_name, "BUSINESS_NAME")));
+    for (text, field_type) in text_assets {
+        let asset_resource = asset_resource_for(&temp_asset_id.to_string());
+        operations.push(json!({
+            "assetOperation": {
+                "create": {
+                    "resourceName": asset_resource,
+                    "textAsset": {
+                        "text": text
+                    }
+                }
+            }
+        }));
+        // 5. The business name is a brand asset: the campaign's under Brand
+        // Guidelines, the asset group's without.
+        if field_type == "BUSINESS_NAME" && brand_guidelines {
+            campaign_links.push(campaign_link(&asset_resource, field_type));
+        } else {
+            asset_group_links.push(asset_group_link(&asset_resource, field_type));
+        }
+        temp_asset_id -= 1;
+    }
+
+    // 6. Images already in the account. Logos are brand assets too.
+    for (ids, field_type) in [
+        (&marketing_images, "MARKETING_IMAGE"),
+        (&square_images, "SQUARE_MARKETING_IMAGE"),
+        (&portrait_images, "PORTRAIT_MARKETING_IMAGE"),
+    ] {
+        for id in ids {
+            asset_group_links.push(asset_group_link(&asset_resource_for(id), field_type));
+        }
+    }
+    for (ids, field_type) in [(&logos, "LOGO"), (&landscape_logos, "LANDSCAPE_LOGO")] {
+        for id in ids {
+            let asset_resource = asset_resource_for(id);
+            if brand_guidelines {
+                campaign_links.push(campaign_link(&asset_resource, field_type));
+            } else {
+                asset_group_links.push(asset_group_link(&asset_resource, field_type));
+            }
+        }
+    }
+
+    // 7. Campaign-level brand assets, in the campaign's own create request as
+    // Google requires.
+    operations.extend(campaign_links);
+
+    // 8. Asset group (temp resource ID -3) — inherits the campaign-level
     // status so a PMax campaign that opted into ENABLED doesn't ship with
     // a paused asset group blocking traffic.
-    let asset_group_resource = format!("customers/{}/assetGroups/-3", cid);
     operations.push(json!({
         "assetGroupOperation": {
             "create": {
@@ -211,103 +407,8 @@ pub fn create_pmax_campaign(params: &CreatePmaxCampaignParams) -> Result<serde_j
         }
     }));
 
-    // 5. Text assets — headlines
-    let mut temp_asset_id: i64 = -100;
-    for headline in &params.headlines {
-        let asset_resource = format!("customers/{}/assets/{}", cid, temp_asset_id);
-        operations.push(json!({
-            "assetOperation": {
-                "create": {
-                    "resourceName": asset_resource,
-                    "textAsset": {
-                        "text": headline
-                    }
-                }
-            }
-        }));
-        operations.push(json!({
-            "assetGroupAssetOperation": {
-                "create": {
-                    "assetGroup": asset_group_resource,
-                    "asset": asset_resource,
-                    "fieldType": "HEADLINE"
-                }
-            }
-        }));
-        temp_asset_id -= 1;
-    }
-
-    // 6. Text assets — long headlines
-    for lh in &params.long_headlines {
-        let asset_resource = format!("customers/{}/assets/{}", cid, temp_asset_id);
-        operations.push(json!({
-            "assetOperation": {
-                "create": {
-                    "resourceName": asset_resource,
-                    "textAsset": {
-                        "text": lh
-                    }
-                }
-            }
-        }));
-        operations.push(json!({
-            "assetGroupAssetOperation": {
-                "create": {
-                    "assetGroup": asset_group_resource,
-                    "asset": asset_resource,
-                    "fieldType": "LONG_HEADLINE"
-                }
-            }
-        }));
-        temp_asset_id -= 1;
-    }
-
-    // 7. Text assets — descriptions
-    for desc in &params.descriptions {
-        let asset_resource = format!("customers/{}/assets/{}", cid, temp_asset_id);
-        operations.push(json!({
-            "assetOperation": {
-                "create": {
-                    "resourceName": asset_resource,
-                    "textAsset": {
-                        "text": desc
-                    }
-                }
-            }
-        }));
-        operations.push(json!({
-            "assetGroupAssetOperation": {
-                "create": {
-                    "assetGroup": asset_group_resource,
-                    "asset": asset_resource,
-                    "fieldType": "DESCRIPTION"
-                }
-            }
-        }));
-        temp_asset_id -= 1;
-    }
-
-    // 8. Business name asset
-    let biz_asset_resource = format!("customers/{}/assets/{}", cid, temp_asset_id);
-    operations.push(json!({
-        "assetOperation": {
-            "create": {
-                "resourceName": biz_asset_resource,
-                "textAsset": {
-                    "text": params.business_name
-                }
-            }
-        }
-    }));
-    operations.push(json!({
-        "assetGroupAssetOperation": {
-            "create": {
-                "assetGroup": asset_group_resource,
-                "asset": biz_asset_resource,
-                "fieldType": "BUSINESS_NAME"
-            }
-        }
-    }));
+    // 9. Everything the asset group shows.
+    operations.extend(asset_group_links);
 
     let changes = json!({
         "campaign_name": params.campaign_name,
@@ -325,7 +426,17 @@ pub fn create_pmax_campaign(params: &CreatePmaxCampaignParams) -> Result<serde_j
         "positive_geo_target_type": params.locations.positive_geo_target_type,
         "negative_geo_target_type": params.locations.negative_geo_target_type,
         "start_paused": params.start_paused,
-        "note": "Image assets require separate upload via upload_image_asset"
+        "brand_guidelines_enabled": brand_guidelines,
+        "marketing_image_assets": marketing_images,
+        "square_marketing_image_assets": square_images,
+        "portrait_marketing_image_assets": portrait_images,
+        "logo_assets": logos,
+        "landscape_logo_assets": landscape_logos,
+        "note": if brand_guidelines {
+            "Brand Guidelines on: the business name and logos are linked to the campaign. Google checks each image's aspect ratio when it is linked, on apply."
+        } else {
+            "Brand Guidelines off, and it cannot be turned off or on by this tool afterwards. Google checks each image's aspect ratio when it is linked, on apply."
+        }
     });
 
     let mut plan = ChangePlan::new(
@@ -375,8 +486,203 @@ mod tests {
             business_name: "Test Business",
             geo_target_ids: vec!["2840".to_string()],
             locations: CampaignLocations::default(),
+            images: test_images(),
+            brand_guidelines_enabled: None,
             start_paused: true,
         }
+    }
+
+    fn test_images() -> PmaxImageAssets {
+        PmaxImageAssets {
+            marketing_image_asset_ids: vec!["111".to_string()],
+            square_marketing_image_asset_ids: vec!["222".to_string()],
+            portrait_marketing_image_asset_ids: vec![],
+            logo_asset_ids: vec!["333".to_string()],
+            landscape_logo_asset_ids: vec![],
+        }
+    }
+
+    /// (asset resource, field type) of every link of one kind, in order.
+    fn links(ops: &[serde_json::Value], operation: &str) -> Vec<(String, String)> {
+        ops.iter()
+            .filter_map(|op| op.pointer(&format!("/{}/create", operation)))
+            .map(|c| {
+                (
+                    c["asset"].as_str().unwrap_or_default().to_string(),
+                    c["fieldType"].as_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    fn position(ops: &[serde_json::Value], operation: &str) -> Vec<usize> {
+        ops.iter()
+            .enumerate()
+            .filter(|(_, op)| op.get(operation).is_some())
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    #[test]
+    fn test_create_pmax_brand_guidelines_on_by_default() {
+        // Google turns Brand Guidelines on for a new campaign and refuses the
+        // create without a business name and logo linked to the campaign.
+        let config = Config::default();
+        let ops = ops_for(&default_params(&config));
+        let campaign_create = ops
+            .iter()
+            .find_map(|op| op.pointer("/campaignOperation/create"))
+            .expect("campaign operation present");
+        assert_eq!(campaign_create["brandGuidelinesEnabled"], json!(true));
+
+        let campaign_links = links(&ops, "campaignAssetOperation");
+        assert_eq!(
+            campaign_links,
+            vec![
+                (
+                    "customers/1234567890/assets/-106".to_string(),
+                    "BUSINESS_NAME".to_string()
+                ),
+                (
+                    "customers/1234567890/assets/333".to_string(),
+                    "LOGO".to_string()
+                ),
+            ]
+        );
+        for op in &ops {
+            if let Some(link) = op.pointer("/campaignAssetOperation/create") {
+                assert_eq!(link["campaign"], json!("customers/1234567890/campaigns/-2"));
+            }
+        }
+
+        // Neither brand asset is also linked to the asset group.
+        let group_links = links(&ops, "assetGroupAssetOperation");
+        assert!(!group_links
+            .iter()
+            .any(|(_, t)| t == "BUSINESS_NAME" || t == "LOGO"));
+        assert!(group_links.contains(&(
+            "customers/1234567890/assets/111".to_string(),
+            "MARKETING_IMAGE".to_string()
+        )));
+        assert!(group_links.contains(&(
+            "customers/1234567890/assets/222".to_string(),
+            "SQUARE_MARKETING_IMAGE".to_string()
+        )));
+    }
+
+    #[test]
+    fn test_create_pmax_brand_guidelines_off_links_to_asset_group() {
+        let config = Config::default();
+        let mut params = default_params(&config);
+        params.brand_guidelines_enabled = Some(false);
+        params.images.landscape_logo_asset_ids = vec!["444".to_string()];
+        let ops = ops_for(&params);
+        let campaign_create = ops
+            .iter()
+            .find_map(|op| op.pointer("/campaignOperation/create"))
+            .expect("campaign operation present");
+        assert_eq!(campaign_create["brandGuidelinesEnabled"], json!(false));
+        assert!(links(&ops, "campaignAssetOperation").is_empty());
+
+        let group_links = links(&ops, "assetGroupAssetOperation");
+        for (asset, field_type) in [
+            ("customers/1234567890/assets/-106", "BUSINESS_NAME"),
+            ("customers/1234567890/assets/333", "LOGO"),
+            ("customers/1234567890/assets/444", "LANDSCAPE_LOGO"),
+        ] {
+            assert!(
+                group_links.contains(&(asset.to_string(), field_type.to_string())),
+                "{field_type} linked to the asset group"
+            );
+        }
+    }
+
+    #[test]
+    fn test_create_pmax_nothing_is_referenced_before_it_is_created() {
+        let config = Config::default();
+        let ops = ops_for(&default_params(&config));
+        let campaign = position(&ops, "campaignOperation")[0];
+        let asset_creates = position(&ops, "assetOperation");
+        let campaign_links = position(&ops, "campaignAssetOperation");
+        let asset_group = position(&ops, "assetGroupOperation")[0];
+        let group_links = position(&ops, "assetGroupAssetOperation");
+
+        assert_eq!(position(&ops, "campaignBudgetOperation"), vec![0]);
+        assert_eq!(campaign, 1);
+        let last_asset_create = *asset_creates.last().expect("text assets");
+        assert!(campaign < asset_creates[0]);
+        assert!(campaign_links.iter().all(|&i| i > last_asset_create));
+        assert!(campaign_links.iter().all(|&i| i < asset_group));
+        // Every asset create before every asset group link.
+        assert!(group_links.iter().all(|&i| i > asset_group));
+        assert!(group_links.iter().all(|&i| i > last_asset_create));
+        // 3 headlines, 1 long headline, 2 descriptions, 1 business name.
+        assert_eq!(asset_creates.len(), 7);
+        // 6 text links and 2 images on the group; name and logo on the campaign.
+        assert_eq!(group_links.len(), 8);
+        assert_eq!(campaign_links.len(), 2);
+    }
+
+    #[test]
+    fn test_create_pmax_missing_images_refused() {
+        // Google needs a landscape image, a square image and a logo in the
+        // request that creates the asset group; without them the whole create
+        // fails at Google, so it is refused in the preview.
+        let config = Config::default();
+        for missing in ["landscape", "square", "logo"] {
+            let mut params = default_params(&config);
+            match missing {
+                "landscape" => params.images.marketing_image_asset_ids = vec![],
+                "square" => params.images.square_marketing_image_asset_ids = vec![],
+                _ => params.images.logo_asset_ids = vec![],
+            }
+            let err = create_pmax_campaign(&params)
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+            assert!(err.contains("upload_image_asset"), "{missing}: '{err}'");
+        }
+    }
+
+    #[test]
+    fn test_create_pmax_asset_ids_parsed_and_checked() {
+        let config = Config::default();
+        let mut params = default_params(&config);
+        params.images.marketing_image_asset_ids =
+            vec!["customers/1234567890/assets/987".to_string()];
+        let ops = ops_for(&params);
+        assert!(links(&ops, "assetGroupAssetOperation").contains(&(
+            "customers/1234567890/assets/987".to_string(),
+            "MARKETING_IMAGE".to_string()
+        )));
+
+        for bad in ["", "hero.jpg", "https://example.com/a.png", "-5"] {
+            let mut params = default_params(&config);
+            params.images.square_marketing_image_asset_ids = vec![bad.to_string()];
+            assert!(create_pmax_campaign(&params).is_err(), "'{bad}'");
+        }
+    }
+
+    #[test]
+    fn test_create_pmax_logo_counts() {
+        let config = Config::default();
+        let ids = |n: usize| (0..n).map(|i| format!("{}", 500 + i)).collect::<Vec<_>>();
+
+        // Brand Guidelines on: 5 logos of both shapes in all.
+        let mut params = default_params(&config);
+        params.images.logo_asset_ids = ids(3);
+        params.images.landscape_logo_asset_ids = ids(2);
+        assert!(create_pmax_campaign(&params).is_ok());
+        params.images.landscape_logo_asset_ids = ids(3);
+        assert!(create_pmax_campaign(&params).is_err());
+
+        // Never more than 5 square logos, or 20 images of one shape.
+        let mut params = default_params(&config);
+        params.images.logo_asset_ids = ids(6);
+        assert!(create_pmax_campaign(&params).is_err());
+        let mut params = default_params(&config);
+        params.images.marketing_image_asset_ids = ids(21);
+        assert!(create_pmax_campaign(&params).is_err());
     }
 
     fn ops_for(params: &CreatePmaxCampaignParams) -> Vec<serde_json::Value> {

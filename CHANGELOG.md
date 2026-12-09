@@ -5,6 +5,31 @@ All notable changes to `mcp-google-ads` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0-suburbstack.4] - 2026-12-09
+
+### Fixed
+
+- `create_pmax_campaign` could not create a campaign at all: Google refuses an
+  asset group made without its images, and a new campaign has Brand Guidelines
+  on, which needs the business name and a logo linked to the campaign in the
+  create request. The tool sent text assets only.
+
+### Changed
+
+- `create_pmax_campaign` now requires `marketing_image_asset_ids` (landscape),
+  `square_marketing_image_asset_ids` and `logo_asset_ids`: the IDs of images
+  already in the account, uploaded with `upload_image_asset`. Optional:
+  `portrait_marketing_image_asset_ids` and `landscape_logo_asset_ids`. Counts
+  are held to Google's (1-20 images of a shape, 1-5 logos) and a missing image
+  is refused in the preview. This is a breaking change to the tool's
+  parameters; the old form never succeeded at Google.
+- `brand_guidelines_enabled` (default `true`, Google's own default) is always
+  sent. On, the business name and logos are linked to the campaign; `false`
+  creates the campaign without Brand Guidelines and links them to the asset
+  group.
+- The request is ordered as Google's guide asks: every asset create before any
+  link, campaign assets before the asset group.
+
 ## [0.13.0-suburbstack.3] - 2026-12-09
 
 ### Changed

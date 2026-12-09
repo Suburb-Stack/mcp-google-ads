@@ -3,7 +3,9 @@
 
 use mcp_google_ads::config::Config;
 use mcp_google_ads::safety::preview::get_plan;
-use mcp_google_ads::tools::pmax::{create_pmax_campaign, CreatePmaxCampaignParams};
+use mcp_google_ads::tools::pmax::{
+    create_pmax_campaign, CreatePmaxCampaignParams, PmaxImageAssets,
+};
 
 fn base(config: &Config, start_paused: bool) -> CreatePmaxCampaignParams<'_> {
     CreatePmaxCampaignParams {
@@ -19,6 +21,14 @@ fn base(config: &Config, start_paused: bool) -> CreatePmaxCampaignParams<'_> {
         business_name: "BizCo",
         geo_target_ids: vec!["2840".into()],
         locations: Default::default(),
+        images: PmaxImageAssets {
+            marketing_image_asset_ids: vec!["111".into()],
+            square_marketing_image_asset_ids: vec!["222".into()],
+            portrait_marketing_image_asset_ids: vec![],
+            logo_asset_ids: vec!["333".into()],
+            landscape_logo_asset_ids: vec![],
+        },
+        brand_guidelines_enabled: None,
         start_paused,
     }
 }

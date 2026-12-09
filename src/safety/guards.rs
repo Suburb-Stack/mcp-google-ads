@@ -1,13 +1,18 @@
 use crate::config::SafetyConfig;
 use crate::error::{McpGoogleAdsError, Result};
 
-/// Check if proposed daily budget exceeds configured maximum
+/// Check if proposed daily budget exceeds the configured maximum.
+///
+/// There is no cap unless the operator set one (`GOOGLE_ADS_MAX_DAILY_BUDGET`):
+/// every budget write is already a preview that has to be confirmed.
 pub fn check_budget_cap(daily_budget: f64, config: &SafetyConfig) -> Result<()> {
-    if daily_budget > config.max_daily_budget {
-        return Err(McpGoogleAdsError::Safety(format!(
-            "Daily budget {:.2} exceeds maximum {:.2}",
-            daily_budget, config.max_daily_budget
-        )));
+    if let Some(max) = config.max_daily_budget {
+        if daily_budget > max {
+            return Err(McpGoogleAdsError::Safety(format!(
+                "Daily budget {:.2} exceeds maximum {:.2} (GOOGLE_ADS_MAX_DAILY_BUDGET, set by this server's operator)",
+                daily_budget, max
+            )));
+        }
     }
     Ok(())
 }
@@ -178,7 +183,7 @@ mod tests {
 
     fn config_with_budget(max: f64) -> SafetyConfig {
         SafetyConfig {
-            max_daily_budget: max,
+            max_daily_budget: Some(max),
             ..SafetyConfig::default()
         }
     }
@@ -200,6 +205,13 @@ mod tests {
     fn test_budget_cap_rejects_over() {
         let config = config_with_budget(50.0);
         assert!(check_budget_cap(51.0, &config).is_err());
+    }
+
+    #[test]
+    fn test_budget_cap_absent_by_default() {
+        let config = SafetyConfig::default();
+        assert!(check_budget_cap(60.0, &config).is_ok());
+        assert!(check_budget_cap(5_000.0, &config).is_ok());
     }
 
     #[test]

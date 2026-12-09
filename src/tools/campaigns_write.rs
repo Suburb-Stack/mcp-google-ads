@@ -678,7 +678,7 @@ mod tests {
     #[test]
     fn test_draft_campaign_budget_cap_exceeded() {
         let mut config = Config::default();
-        config.safety.max_daily_budget = 10.0;
+        config.safety.max_daily_budget = Some(10.0);
 
         let result = draft_campaign(&DraftCampaignParams {
             config: &config,
@@ -847,7 +847,7 @@ mod tests {
     #[test]
     fn test_update_campaign_budget_cap_exceeded() {
         let mut config = Config::default();
-        config.safety.max_daily_budget = 10.0;
+        config.safety.max_daily_budget = Some(10.0);
 
         let result = update_campaign(&UpdateCampaignParams {
             config: &config,

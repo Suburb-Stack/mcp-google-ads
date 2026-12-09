@@ -5,6 +5,33 @@ All notable changes to `mcp-google-ads` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0-suburbstack.3] - 2026-12-09
+
+### Changed
+
+- There is no daily budget cap unless `GOOGLE_ADS_MAX_DAILY_BUDGET` is set. The
+  built-in 50.00 default refused ordinary budgets ("Daily budget 60.00 exceeds
+  maximum 50.00") on `draft_campaign`, `update_campaign` and
+  `create_pmax_campaign`, each of which is already a preview that has to be
+  confirmed. An operator who wants a cap sets the variable; a value that is
+  set but is not a positive number now stops the server at start instead of
+  falling back silently. The refusal names the variable.
+
+### Added
+
+- `create_pmax_campaign` takes `proximity_targets` (a centre point and a
+  radius in kilometres or miles, the UI's "Radius" targeting),
+  `excluded_geo_target_ids`, and `positive_geo_target_type` /
+  `negative_geo_target_type` (presence, or presence or interest), so a Search
+  campaign's location setup can be carried over to Performance Max.
+  `geo_target_ids` may now be left out when a radius is given.
+
+### Fixed
+
+- `create_pmax_campaign` refuses a geo target ID that is not a number, in the
+  preview. A radius or a place name passed there used to be accepted by the
+  preview and the dry run and could only fail at Google on apply.
+
 ## [0.13.0-suburbstack.2] - 2026-12-08
 
 ### Added

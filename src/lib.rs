@@ -123,8 +123,10 @@ pub struct DraftCampaignToolParams {
     /// in") or PRESENCE_OR_INTEREST. Omitted, Google's default applies
     /// (PRESENCE_OR_INTEREST).
     pub positive_geo_target_type: Option<models::GeoTargetType>,
-    /// Who counts as in an excluded location: PRESENCE or
-    /// PRESENCE_OR_INTEREST. Omitted, Google's default applies.
+    /// Who counts as in an excluded location. Omitted, Google's default
+    /// applies (PRESENCE). Google's guide says PRESENCE_OR_INTEREST is not
+    /// supported for exclusions in most campaign types, so leave this out or
+    /// pass PRESENCE.
     pub negative_geo_target_type: Option<models::GeoTargetType>,
     /// Language IDs for campaign targeting.
     pub language_ids: Vec<String>,
@@ -693,8 +695,10 @@ pub struct CreatePmaxCampaignToolParams {
     /// in") or PRESENCE_OR_INTEREST. Omitted, Google's default applies
     /// (PRESENCE_OR_INTEREST).
     pub positive_geo_target_type: Option<models::GeoTargetType>,
-    /// Who counts as in an excluded location: PRESENCE or
-    /// PRESENCE_OR_INTEREST. Omitted, Google's default applies.
+    /// Who counts as in an excluded location. Omitted, Google's default
+    /// applies (PRESENCE). Google's guide says PRESENCE_OR_INTEREST is not
+    /// supported for exclusions in most campaign types, so leave this out or
+    /// pass PRESENCE.
     pub negative_geo_target_type: Option<models::GeoTargetType>,
     /// If true, campaign starts PAUSED (default true).
     pub start_paused: Option<bool>,

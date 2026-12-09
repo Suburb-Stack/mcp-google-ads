@@ -247,6 +247,7 @@ async fn test_draft_campaign_dry_run() {
             keywords: vec![],
             geo_target_ids: vec!["2250".to_string()], // France
             language_ids: vec!["1002".to_string()],   // French
+            locations: Default::default(),
             status: None,
         },
     );
@@ -330,7 +331,7 @@ async fn test_draft_rsa_preview() {
 #[ignore = "requires live Google Ads test credentials (GOOGLE_ADS_TEST_*); run with: cargo test -- --ignored"]
 async fn test_budget_cap_blocks_excessive_budget() {
     let mut config = test_config();
-    config.safety.max_daily_budget = 5.0; // Low cap for testing
+    config.safety.max_daily_budget = Some(5.0); // Low cap for testing
     let cid = GoogleAdsClient::normalize_customer_id(&config.ads.customer_id);
 
     let result = mcp_google_ads::tools::campaigns_write::draft_campaign(
@@ -347,6 +348,7 @@ async fn test_budget_cap_blocks_excessive_budget() {
             keywords: vec![],
             geo_target_ids: vec!["2250".to_string()],
             language_ids: vec!["1002".to_string()],
+            locations: Default::default(),
             status: None,
         },
     );

@@ -148,7 +148,7 @@ All configuration is via environment variables. No config files.
 | `GOOGLE_ADS_CREDENTIALS_PATH` | `~/.mcp-google-ads/credentials.json` | OAuth2 credentials JSON |
 | `GOOGLE_ADS_TOKEN_PATH` | `~/.mcp-google-ads/token.json` | Refresh token JSON |
 | `GOOGLE_ADS_LOGIN_CUSTOMER_ID` | | MCC manager account ID (optional) |
-| `GOOGLE_ADS_MAX_DAILY_BUDGET` | `50.0` | Maximum daily budget allowed per campaign |
+| `GOOGLE_ADS_MAX_DAILY_BUDGET` | | Maximum daily budget allowed per campaign. Unset: no cap |
 | `GOOGLE_ADS_MAX_BID_INCREASE_PCT` | `100` | Maximum bid increase percentage |
 | `GOOGLE_ADS_REQUIRE_DRY_RUN` | `true` | Default dry_run to true on confirm_and_apply |
 | `GOOGLE_ADS_AUDIT_LOG` | `~/.mcp-google-ads/audit.log` | Path for mutation audit log |
@@ -190,9 +190,10 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 
 | Tool | Description |
 |------|-------------|
-| `draft_campaign` | Create campaign + ad group + keywords. Defaults to PAUSED; pass `status: "ENABLED"` to opt out. |
+| `draft_campaign` | Create campaign + ad group + keywords; locations by geo target ID or radius, exclusions, presence option. Defaults to PAUSED; pass `status: "ENABLED"` to opt out. |
 | `update_campaign` | Modify budget, bidding, targeting |
 | `exclude_geo_target` | Exclude a location from a campaign (negative location criterion) |
+| `add_proximity_target` | Add a radius target (centre point and radius) to an existing campaign |
 | `remove_geo_target` | Remove a positively-targeted location from a campaign (destructive) |
 | `add_location_target_with_bid_modifier` | Target a matched location (e.g. a suburb inside a targeted city) and set its bid adjustment in one step |
 | `set_location_bid_modifier` | Set the bid adjustment on a location a campaign already targets |
@@ -218,7 +219,7 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | `create_callouts` | Callout extensions |
 | `create_structured_snippets` | Structured snippet extensions |
 | `remove_extension` | Remove a campaign extension (destructive) |
-| `create_pmax_campaign` | Performance Max campaign with text assets |
+| `create_pmax_campaign` | Performance Max campaign with text assets; locations by geo target ID or radius, exclusions, presence option |
 | `add_audience_targeting` | Target audiences (TARGETING/OBSERVATION) |
 | `create_portfolio_bidding_strategy` | Portfolio bidding (CPA, ROAS, impression share) |
 | `create_conversion_action` | Create a conversion action for server-side click uploads (UPLOAD_CLICKS, gclid-based) |
@@ -242,7 +243,7 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 |-------|----------|
 | **Two-step confirm** | Every write returns a plan preview; must call `confirm_and_apply` to execute |
 | **Dry-run default** | `confirm_and_apply` defaults to `dry_run=true` — must explicitly set `false` |
-| **Budget cap** | Rejects campaigns exceeding `GOOGLE_ADS_MAX_DAILY_BUDGET` |
+| **Budget cap** | Rejects campaigns exceeding `GOOGLE_ADS_MAX_DAILY_BUDGET`, when it is set (no cap by default) |
 | **Bid limit** | Rejects bid increases exceeding `GOOGLE_ADS_MAX_BID_INCREASE_PCT` |
 | **Broad + Manual CPC** | Blocks BROAD match with MANUAL_CPC (burns budget) |
 | **PAUSED by default** | New campaigns/ad groups/ads created PAUSED. Response carries `status_after_apply` + `next_action_hint` describing how to flip to `ENABLED` via the `enable_entity` MCP tool — zero UI step needed. |

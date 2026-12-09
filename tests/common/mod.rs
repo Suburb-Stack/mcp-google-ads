@@ -25,7 +25,7 @@ pub fn test_config() -> Config {
             login_customer_id: None,
         },
         safety: mcp_google_ads::config::SafetyConfig {
-            max_daily_budget: 10_000.0,
+            max_daily_budget: Some(10_000.0),
             max_bid_increase_pct: 1_000,
             require_dry_run: false,
             log_file: PathBuf::from("/tmp/__test_audit__.log"),

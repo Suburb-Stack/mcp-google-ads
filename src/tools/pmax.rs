@@ -7,6 +7,7 @@ use crate::safety::guards::{
     check_blocked_operation, check_budget_cap, validate_description, validate_headline,
 };
 use crate::safety::preview::{store_plan, ChangePlan};
+use crate::tools::geo::CampaignLocations;
 
 /// Convert a dollar amount to micros (Google Ads uses micros: $1 = 1_000_000).
 fn dollars_to_micros(dollars: f64) -> i64 {
@@ -26,6 +27,8 @@ pub struct CreatePmaxCampaignParams<'a> {
     pub descriptions: Vec<String>,
     pub business_name: &'a str,
     pub geo_target_ids: Vec<String>,
+    /// Radius targets, exclusions and the location option.
+    pub locations: CampaignLocations,
     pub start_paused: bool,
 }
 
@@ -42,6 +45,7 @@ pub struct CreatePmaxCampaignParams<'a> {
 /// - business_name max 25 chars
 /// - budget cap check
 /// - at least one final URL
+/// - geo target IDs numeric, proximity targets within Google's ranges
 ///
 /// Returns a ChangePlan preview that must be confirmed via `confirm_and_apply`.
 pub fn create_pmax_campaign(params: &CreatePmaxCampaignParams) -> Result<serde_json::Value> {
@@ -101,6 +105,8 @@ pub fn create_pmax_campaign(params: &CreatePmaxCampaignParams) -> Result<serde_j
         ));
     }
 
+    params.locations.validate(&params.geo_target_ids)?;
+
     let cid = crate::client::GoogleAdsClient::normalize_customer_id(params.customer_id);
     let mut operations: Vec<serde_json::Value> = Vec::new();
 
@@ -139,6 +145,8 @@ pub fn create_pmax_campaign(params: &CreatePmaxCampaignParams) -> Result<serde_j
         "containsEuPoliticalAdvertising": "DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING",
         "resourceName": campaign_resource
     });
+
+    params.locations.apply_geo_target_type(&mut campaign_create);
 
     // Apply bidding strategy
     match params.bidding_strategy {
@@ -183,6 +191,9 @@ pub fn create_pmax_campaign(params: &CreatePmaxCampaignParams) -> Result<serde_j
             }
         }));
     }
+
+    // 3b. Radius targets and excluded locations
+    operations.extend(params.locations.criterion_operations(&campaign_resource));
 
     // 4. Asset group (temp resource ID -3) — inherits the campaign-level
     // status so a PMax campaign that opted into ENABLED doesn't ship with
@@ -309,6 +320,10 @@ pub fn create_pmax_campaign(params: &CreatePmaxCampaignParams) -> Result<serde_j
         "business_name": params.business_name,
         "final_urls": params.final_urls,
         "geo_targets": params.geo_target_ids,
+        "proximity_targets": params.locations.proximity_targets,
+        "excluded_geo_targets": params.locations.excluded_geo_target_ids,
+        "positive_geo_target_type": params.locations.positive_geo_target_type,
+        "negative_geo_target_type": params.locations.negative_geo_target_type,
         "start_paused": params.start_paused,
         "note": "Image assets require separate upload via upload_image_asset"
     });
@@ -339,6 +354,8 @@ pub fn create_pmax_campaign(params: &CreatePmaxCampaignParams) -> Result<serde_j
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::models::GeoTargetType;
+    use crate::tools::geo::{ProximityTargetInput, RadiusUnits};
 
     fn default_params(config: &Config) -> CreatePmaxCampaignParams<'_> {
         CreatePmaxCampaignParams {
@@ -357,8 +374,160 @@ mod tests {
             descriptions: vec!["Description 1".to_string(), "Description 2".to_string()],
             business_name: "Test Business",
             geo_target_ids: vec!["2840".to_string()],
+            locations: CampaignLocations::default(),
             start_paused: true,
         }
+    }
+
+    fn ops_for(params: &CreatePmaxCampaignParams) -> Vec<serde_json::Value> {
+        let preview = create_pmax_campaign(params).unwrap();
+        let plan_id = preview["plan_id"].as_str().unwrap_or_default();
+        let plan = crate::safety::preview::get_plan(plan_id).expect("plan stored");
+        plan.mutate_operations.clone()
+    }
+
+    fn port_kennedy() -> ProximityTargetInput {
+        ProximityTargetInput {
+            latitude: -32.3705,
+            longitude: 115.7527,
+            radius: 20.0,
+            radius_units: None,
+        }
+    }
+
+    #[test]
+    fn test_create_pmax_no_budget_cap_by_default() {
+        let config = Config::default();
+        let mut params = default_params(&config);
+        params.daily_budget = 60.0;
+        assert!(create_pmax_campaign(&params).is_ok());
+    }
+
+    #[test]
+    fn test_create_pmax_proximity_target_in_payload() {
+        let config = Config::default();
+        let mut params = default_params(&config);
+        params.geo_target_ids = vec![];
+        params.locations.proximity_targets = vec![port_kennedy()];
+        let ops = ops_for(&params);
+        let criteria: Vec<_> = ops
+            .iter()
+            .filter_map(|op| op.pointer("/campaignCriterionOperation/create"))
+            .collect();
+        assert_eq!(criteria.len(), 1);
+        let proximity = &criteria[0]["proximity"];
+        assert_eq!(
+            proximity["geoPoint"]["latitudeInMicroDegrees"],
+            json!(-32_370_500)
+        );
+        assert_eq!(
+            proximity["geoPoint"]["longitudeInMicroDegrees"],
+            json!(115_752_700)
+        );
+        assert_eq!(proximity["radius"], json!(20.0));
+        assert_eq!(proximity["radiusUnits"], json!("KILOMETERS"));
+        assert!(criteria[0].get("location").is_none());
+    }
+
+    #[test]
+    fn test_create_pmax_proximity_out_of_range_rejected() {
+        let config = Config::default();
+        for (lat, lng, radius) in [
+            (-91.0, 115.0, 20.0),
+            (-32.0, 181.0, 20.0),
+            (-32.0, 115.0, 0.0),
+            (-32.0, 115.0, 0.5),
+            (-32.0, 115.0, 801.0),
+            (f64::NAN, 115.0, 20.0),
+        ] {
+            let mut params = default_params(&config);
+            params.locations.proximity_targets = vec![ProximityTargetInput {
+                latitude: lat,
+                longitude: lng,
+                radius,
+                radius_units: None,
+            }];
+            assert!(
+                create_pmax_campaign(&params).is_err(),
+                "{lat} {lng} {radius}"
+            );
+        }
+        // 600 is over the limit in miles, within it in kilometres.
+        let mut params = default_params(&config);
+        params.locations.proximity_targets = vec![ProximityTargetInput {
+            radius: 600.0,
+            radius_units: Some(RadiusUnits::Miles),
+            ..port_kennedy()
+        }];
+        assert!(create_pmax_campaign(&params).is_err());
+    }
+
+    #[test]
+    fn test_create_pmax_non_numeric_geo_id_rejected() {
+        // A radius or a place name passed as a geo target ID used to be accepted
+        // by the preview and the dry run, and only Google could refuse it.
+        let config = Config::default();
+        for bad in [
+            "-32.3705,115.7527,20km",
+            "Port Kennedy",
+            "",
+            "geoTargetConstants/2036",
+        ] {
+            let mut params = default_params(&config);
+            params.geo_target_ids = vec![bad.to_string()];
+            let err = create_pmax_campaign(&params)
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+            assert!(err.contains("proximity_targets"), "'{bad}' gave '{err}'");
+
+            let mut params = default_params(&config);
+            params.locations.excluded_geo_target_ids = vec![bad.to_string()];
+            assert!(create_pmax_campaign(&params).is_err());
+        }
+    }
+
+    #[test]
+    fn test_create_pmax_excluded_location_is_negative() {
+        let config = Config::default();
+        let mut params = default_params(&config);
+        params.locations.excluded_geo_target_ids = vec!["1000567".to_string()];
+        let ops = ops_for(&params);
+        let negatives: Vec<_> = ops
+            .iter()
+            .filter_map(|op| op.pointer("/campaignCriterionOperation/create"))
+            .filter(|c| c["negative"] == json!(true))
+            .collect();
+        assert_eq!(negatives.len(), 1);
+        assert_eq!(
+            negatives[0]["location"]["geoTargetConstant"],
+            json!("geoTargetConstants/1000567")
+        );
+    }
+
+    #[test]
+    fn test_create_pmax_geo_target_type_setting() {
+        let config = Config::default();
+        let mut params = default_params(&config);
+        params.locations.positive_geo_target_type = Some(GeoTargetType::Presence);
+        params.locations.negative_geo_target_type = Some(GeoTargetType::Presence);
+        let ops = ops_for(&params);
+        let campaign_create = ops
+            .iter()
+            .find_map(|op| op.pointer("/campaignOperation/create"))
+            .expect("campaign operation present");
+        assert_eq!(
+            campaign_create["geoTargetTypeSetting"],
+            json!({"positiveGeoTargetType": "PRESENCE", "negativeGeoTargetType": "PRESENCE"})
+        );
+
+        // Left out, the field is not sent and Google's default applies.
+        let ops = ops_for(&default_params(&config));
+        let campaign_create = ops
+            .iter()
+            .find_map(|op| op.pointer("/campaignOperation/create"))
+            .expect("campaign operation present");
+        assert!(campaign_create.get("geoTargetTypeSetting").is_none());
     }
 
     #[test]
@@ -375,7 +544,7 @@ mod tests {
     #[test]
     fn test_create_pmax_budget_cap_exceeded() {
         let mut config = Config::default();
-        config.safety.max_daily_budget = 5.0;
+        config.safety.max_daily_budget = Some(5.0);
         let mut params = default_params(&config);
         params.daily_budget = 10.0;
         assert!(create_pmax_campaign(&params).is_err());

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::error::Result;
+use crate::error::{McpGoogleAdsError, Result};
 
 fn expand_tilde(path: &str) -> PathBuf {
     if let Some(rest) = path.strip_prefix("~/") {
@@ -19,11 +19,20 @@ fn env_path_or(key: &str, default: &str) -> PathBuf {
     expand_tilde(&env_or(key, default))
 }
 
-fn env_f64_or(key: &str, default: f64) -> f64 {
-    std::env::var(key)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
+/// An optional number: unset or empty is `None`. A value that is set but not
+/// a positive number is an error, never a silent "no limit".
+fn env_optional_positive_f64(key: &str) -> Result<Option<f64>> {
+    let raw = match std::env::var(key) {
+        Ok(v) if !v.trim().is_empty() => v,
+        _ => return Ok(None),
+    };
+    match raw.trim().parse::<f64>() {
+        Ok(v) if v.is_finite() && v > 0.0 => Ok(Some(v)),
+        _ => Err(McpGoogleAdsError::Config(format!(
+            "{} must be a positive number, got '{}'. Unset it for no limit.",
+            key, raw
+        ))),
+    }
 }
 
 fn env_u32_or(key: &str, default: u32) -> u32 {
@@ -72,7 +81,9 @@ pub struct AdsConfig {
 
 #[derive(Debug, Clone)]
 pub struct SafetyConfig {
-    pub max_daily_budget: f64,
+    /// Highest daily budget a write may set. `None` (the default) is no cap:
+    /// the operator opts in with `GOOGLE_ADS_MAX_DAILY_BUDGET`.
+    pub max_daily_budget: Option<f64>,
     pub max_bid_increase_pct: u32,
     pub require_dry_run: bool,
     pub log_file: PathBuf,
@@ -82,7 +93,7 @@ pub struct SafetyConfig {
 impl Default for SafetyConfig {
     fn default() -> Self {
         Self {
-            max_daily_budget: 50.0,
+            max_daily_budget: None,
             max_bid_increase_pct: 100,
             require_dry_run: true,
             log_file: expand_tilde("~/.mcp-google-ads/audit.log"),
@@ -110,7 +121,7 @@ impl Config {
     /// | `GOOGLE_ADS_DEVELOPER_TOKEN` | (empty) |
     /// | `GOOGLE_ADS_CUSTOMER_ID` | (empty) |
     /// | `GOOGLE_ADS_LOGIN_CUSTOMER_ID` | (none) |
-    /// | `GOOGLE_ADS_MAX_DAILY_BUDGET` | `50.0` |
+    /// | `GOOGLE_ADS_MAX_DAILY_BUDGET` | (none, no cap) |
     /// | `GOOGLE_ADS_MAX_BID_INCREASE_PCT` | `100` |
     /// | `GOOGLE_ADS_REQUIRE_DRY_RUN` | `true` |
     /// | `GOOGLE_ADS_AUDIT_LOG` | `~/.mcp-google-ads/audit.log` |
@@ -135,7 +146,7 @@ impl Config {
                 login_customer_id,
             },
             safety: SafetyConfig {
-                max_daily_budget: env_f64_or("GOOGLE_ADS_MAX_DAILY_BUDGET", 50.0),
+                max_daily_budget: env_optional_positive_f64("GOOGLE_ADS_MAX_DAILY_BUDGET")?,
                 max_bid_increase_pct: env_u32_or("GOOGLE_ADS_MAX_BID_INCREASE_PCT", 100),
                 require_dry_run: env_bool_or("GOOGLE_ADS_REQUIRE_DRY_RUN", true),
                 log_file: env_path_or("GOOGLE_ADS_AUDIT_LOG", "~/.mcp-google-ads/audit.log"),
@@ -170,7 +181,7 @@ mod tests {
     #[test]
     fn test_default_config() {
         let config = Config::default();
-        assert_eq!(config.safety.max_daily_budget, 50.0);
+        assert_eq!(config.safety.max_daily_budget, None);
         assert_eq!(config.safety.max_bid_increase_pct, 100);
         assert!(config.safety.require_dry_run);
         assert!(config.safety.blocked_operations.is_empty());
@@ -194,11 +205,6 @@ mod tests {
             env_or("__MCP_TEST_NONEXISTENT_VAR__", "fallback"),
             "fallback"
         );
-    }
-
-    #[test]
-    fn test_env_f64_or_default() {
-        assert_eq!(env_f64_or("__MCP_TEST_NONEXISTENT_VAR__", 42.5), 42.5);
     }
 
     #[test]
@@ -235,7 +241,7 @@ mod tests {
         assert_eq!(config.ads.developer_token, "");
         assert_eq!(config.ads.customer_id, "");
         assert!(config.ads.login_customer_id.is_none());
-        assert_eq!(config.safety.max_daily_budget, 50.0);
+        assert_eq!(config.safety.max_daily_budget, None);
         assert_eq!(config.safety.max_bid_increase_pct, 100);
         assert!(config.safety.require_dry_run);
         assert!(config.safety.blocked_operations.is_empty());
@@ -263,7 +269,7 @@ mod tests {
             config.ads.login_customer_id,
             Some("999-888-7777".to_string())
         );
-        assert_eq!(config.safety.max_daily_budget, 200.0);
+        assert_eq!(config.safety.max_daily_budget, Some(200.0));
         assert_eq!(config.safety.max_bid_increase_pct, 50);
         assert!(!config.safety.require_dry_run);
         assert_eq!(
@@ -288,6 +294,34 @@ mod tests {
         std::env::remove_var("GOOGLE_ADS_CREDENTIALS_PATH");
         std::env::remove_var("GOOGLE_ADS_TOKEN_PATH");
         std::env::remove_var("GOOGLE_ADS_AUDIT_LOG");
+    }
+
+    #[test]
+    fn test_max_daily_budget_empty_is_no_cap() {
+        let _env = env_guard();
+
+        std::env::set_var("GOOGLE_ADS_MAX_DAILY_BUDGET", "");
+        let config = Config::load().unwrap();
+        assert_eq!(config.safety.max_daily_budget, None);
+        std::env::remove_var("GOOGLE_ADS_MAX_DAILY_BUDGET");
+    }
+
+    #[test]
+    fn test_max_daily_budget_unparseable_is_an_error() {
+        let _env = env_guard();
+
+        // A typo must not quietly lift the cap the operator meant to set.
+        for bad in ["fifty", "0", "-5", "NaN"] {
+            std::env::set_var("GOOGLE_ADS_MAX_DAILY_BUDGET", bad);
+            let err = Config::load().err().map(|e| e.to_string());
+            assert!(
+                err.unwrap_or_default()
+                    .contains("GOOGLE_ADS_MAX_DAILY_BUDGET"),
+                "'{}' should be refused",
+                bad
+            );
+        }
+        std::env::remove_var("GOOGLE_ADS_MAX_DAILY_BUDGET");
     }
 
     #[test]

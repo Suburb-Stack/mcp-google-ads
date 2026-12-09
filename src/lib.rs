@@ -107,8 +107,27 @@ pub struct DraftCampaignToolParams {
     pub ad_group_name: Option<String>,
     /// Optional keywords to add to the ad group.
     pub keywords: Option<Vec<tools::campaigns_write::KeywordInput>>,
-    /// Geographic target IDs for campaign targeting.
+    /// Geo target constant IDs of the places to target: numbers, found with
+    /// `search_geo_targets` (2036 is Australia). May be empty when
+    /// `proximity_targets` is given. A radius does not go here.
+    #[serde(default)]
     pub geo_target_ids: Vec<String>,
+    /// Radius targets: each a centre (`latitude`, `longitude` in decimal
+    /// degrees) and a `radius` in `radius_units` (KILOMETERS by default, or
+    /// MILES), e.g. `{"latitude": -32.3705, "longitude": 115.7527, "radius": 20}`.
+    /// "Radius" location targeting in the Google Ads UI.
+    pub proximity_targets: Option<Vec<tools::geo::ProximityTargetInput>>,
+    /// Geo target constant IDs of places to exclude.
+    pub excluded_geo_target_ids: Option<Vec<String>>,
+    /// Who counts as in a targeted location: PRESENCE ("people in or regularly
+    /// in") or PRESENCE_OR_INTEREST. Omitted, Google's default applies
+    /// (PRESENCE_OR_INTEREST).
+    pub positive_geo_target_type: Option<models::GeoTargetType>,
+    /// Who counts as in an excluded location. Omitted, Google's default
+    /// applies (PRESENCE). Google's guide says PRESENCE_OR_INTEREST is not
+    /// supported for exclusions in most campaign types, so leave this out or
+    /// pass PRESENCE.
+    pub negative_geo_target_type: Option<models::GeoTargetType>,
     /// Language IDs for campaign targeting.
     pub language_ids: Vec<String>,
     /// Lifecycle status for the new campaign + ad group. Defaults to `PAUSED`
@@ -290,6 +309,24 @@ pub struct ExcludeGeoTargetToolParams {
     /// Geo target constant ID to exclude — bare numeric ("2276") or full
     /// resource name ("geoTargetConstants/2276"). Find IDs via search_geo_targets.
     pub geo_target_id: String,
+}
+
+/// Parameters for adding a radius target to an existing campaign.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddProximityTargetToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// The campaign ID to add the radius target to.
+    pub campaign_id: String,
+    /// Latitude of the centre in decimal degrees (e.g. -32.3705).
+    pub latitude: f64,
+    /// Longitude of the centre in decimal degrees (e.g. 115.7527).
+    pub longitude: f64,
+    /// Radius around the centre, in `radius_units`. From 1 km (0.63 miles) to 800 km / 500 miles.
+    pub radius: f64,
+    /// KILOMETERS (default) or MILES.
+    pub radius_units: Option<tools::geo::RadiusUnits>,
 }
 
 /// Parameters for removing a positive geographic target from a campaign.
@@ -642,8 +679,27 @@ pub struct CreatePmaxCampaignToolParams {
     pub descriptions: Vec<String>,
     /// Business name (max 25 chars).
     pub business_name: String,
-    /// Geographic target IDs.
+    /// Geo target constant IDs of the places to target: numbers, found with
+    /// `search_geo_targets` (2036 is Australia). May be empty when
+    /// `proximity_targets` is given. A radius does not go here.
+    #[serde(default)]
     pub geo_target_ids: Vec<String>,
+    /// Radius targets: each a centre (`latitude`, `longitude` in decimal
+    /// degrees) and a `radius` in `radius_units` (KILOMETERS by default, or
+    /// MILES), e.g. `{"latitude": -32.3705, "longitude": 115.7527, "radius": 20}`.
+    /// "Radius" location targeting in the Google Ads UI.
+    pub proximity_targets: Option<Vec<tools::geo::ProximityTargetInput>>,
+    /// Geo target constant IDs of places to exclude.
+    pub excluded_geo_target_ids: Option<Vec<String>>,
+    /// Who counts as in a targeted location: PRESENCE ("people in or regularly
+    /// in") or PRESENCE_OR_INTEREST. Omitted, Google's default applies
+    /// (PRESENCE_OR_INTEREST).
+    pub positive_geo_target_type: Option<models::GeoTargetType>,
+    /// Who counts as in an excluded location. Omitted, Google's default
+    /// applies (PRESENCE). Google's guide says PRESENCE_OR_INTEREST is not
+    /// supported for exclusions in most campaign types, so leave this out or
+    /// pass PRESENCE.
+    pub negative_geo_target_type: Option<models::GeoTargetType>,
     /// If true, campaign starts PAUSED (default true).
     pub start_paused: Option<bool>,
 }
@@ -890,10 +946,10 @@ impl GoogleAdsMcp {
             "Safety - dry run required: {}",
             self.config.safety.require_dry_run
         ));
-        status.push(format!(
-            "Safety - max daily budget: {:.2}",
-            self.config.safety.max_daily_budget
-        ));
+        status.push(match self.config.safety.max_daily_budget {
+            Some(max) => format!("Safety - max daily budget: {:.2}", max),
+            None => "Safety - max daily budget: none".to_string(),
+        });
         status.join("\n")
     }
 
@@ -1173,7 +1229,7 @@ impl GoogleAdsMcp {
     // ── Write tools ──────────────────────────────────────────────────────
 
     #[tool(
-        description = "Draft a new campaign (PAUSED) with budget, ad group, and optional keywords. Returns a preview — call confirm_and_apply to execute."
+        description = "Draft a new campaign (PAUSED) with budget, ad group, and optional keywords. Locations are geo target constant IDs (geo_target_ids), radius targets around a point (proximity_targets), or both, with optional exclusions and the presence / presence-or-interest location option. Returns a preview — call confirm_and_apply to execute."
     )]
     async fn draft_campaign(
         &self,
@@ -1205,6 +1261,12 @@ impl GoogleAdsMcp {
             keywords,
             geo_target_ids: params.geo_target_ids,
             language_ids: params.language_ids,
+            locations: tools::geo::CampaignLocations {
+                proximity_targets: params.proximity_targets.unwrap_or_default(),
+                excluded_geo_target_ids: params.excluded_geo_target_ids.unwrap_or_default(),
+                positive_geo_target_type: params.positive_geo_target_type,
+                negative_geo_target_type: params.negative_geo_target_type,
+            },
             status: params.status,
         }) {
             Ok(preview) => preview.to_string(),
@@ -1546,6 +1608,35 @@ impl GoogleAdsMcp {
             &cid,
             &params.campaign_id,
             &params.geo_target_id,
+        ) {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Add a radius target to an existing campaign: a centre point (latitude, longitude in decimal degrees) and a radius in kilometres (default) or miles, 'Radius' under Locations in the Google Ads UI. It adds to the campaign's location targets and does not replace them, so it widens where ads run unless the radius lies inside a place already targeted. To take it off again, read its campaign_criterion.criterion_id (campaign_criterion.type = 'PROXIMITY') with run_gaql and pass that to remove_geo_target as geo_target_id. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn add_proximity_target(
+        &self,
+        Parameters(params): Parameters<AddProximityTargetToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+
+        match tools::geo::add_proximity_target(
+            &config,
+            &cid,
+            &params.campaign_id,
+            &tools::geo::ProximityTargetInput {
+                latitude: params.latitude,
+                longitude: params.longitude,
+                radius: params.radius,
+                radius_units: params.radius_units,
+            },
         ) {
             Ok(preview) => preview.to_string(),
             Err(e) => e.to_json().to_string(),
@@ -1983,7 +2074,7 @@ impl GoogleAdsMcp {
     // ── Phase 5: PMax ─────────────────────────────────────────────────
 
     #[tool(
-        description = "Create a Performance Max campaign with text assets. Image assets require separate upload. Returns a preview — call confirm_and_apply to execute."
+        description = "Create a Performance Max campaign with text assets. Locations are geo target constant IDs (geo_target_ids), radius targets around a point (proximity_targets), or both, with optional exclusions and the presence / presence-or-interest location option. Image assets require separate upload. Returns a preview — call confirm_and_apply to execute."
     )]
     async fn create_pmax_campaign(
         &self,
@@ -2008,6 +2099,12 @@ impl GoogleAdsMcp {
             descriptions: params.descriptions,
             business_name: &params.business_name,
             geo_target_ids: params.geo_target_ids,
+            locations: tools::geo::CampaignLocations {
+                proximity_targets: params.proximity_targets.unwrap_or_default(),
+                excluded_geo_target_ids: params.excluded_geo_target_ids.unwrap_or_default(),
+                positive_geo_target_type: params.positive_geo_target_type,
+                negative_geo_target_type: params.negative_geo_target_type,
+            },
             start_paused,
         }) {
             Ok(preview) => preview.to_string(),

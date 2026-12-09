@@ -323,7 +323,7 @@ pub struct AddProximityTargetToolParams {
     pub latitude: f64,
     /// Longitude of the centre in decimal degrees (e.g. 115.7527).
     pub longitude: f64,
-    /// Radius around the centre, in `radius_units`. At most 800 km / 500 miles.
+    /// Radius around the centre, in `radius_units`. From 1 km (0.63 miles) to 800 km / 500 miles.
     pub radius: f64,
     /// KILOMETERS (default) or MILES.
     pub radius_units: Option<tools::geo::RadiusUnits>,

@@ -34,6 +34,14 @@ impl RadiusUnits {
     }
 
     /// Google's largest radius: 800 km, 500 miles.
+    /// Google Ads' smallest radius is 1 km, whichever unit it is given in.
+    fn min_radius(&self) -> f64 {
+        match self {
+            RadiusUnits::Kilometers => 1.0,
+            RadiusUnits::Miles => 0.621_371,
+        }
+    }
+
     fn max_radius(&self) -> f64 {
         match self {
             RadiusUnits::Kilometers => 800.0,
@@ -50,7 +58,7 @@ pub struct ProximityTargetInput {
     pub latitude: f64,
     /// Longitude of the centre in decimal degrees (e.g. 115.7527).
     pub longitude: f64,
-    /// Radius around the centre, in `radius_units`. At most 800 km / 500 miles.
+    /// Radius around the centre, in `radius_units`. From 1 km (0.63 miles) to 800 km / 500 miles.
     pub radius: f64,
     /// KILOMETERS (default) or MILES.
     pub radius_units: Option<RadiusUnits>,
@@ -75,9 +83,13 @@ impl ProximityTargetInput {
             )));
         }
         let units = self.units();
-        if !self.radius.is_finite() || self.radius <= 0.0 || self.radius > units.max_radius() {
+        if !self.radius.is_finite()
+            || self.radius < units.min_radius()
+            || self.radius > units.max_radius()
+        {
             return Err(McpGoogleAdsError::Validation(format!(
-                "Proximity target radius must be above 0 and at most {} {}, got {}",
+                "Proximity target radius must be between {} and {} {} (Google's minimum is 1 km), got {}",
+                units.min_radius(),
                 units.max_radius(),
                 units.as_api_str(),
                 self.radius

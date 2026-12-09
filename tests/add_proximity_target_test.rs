@@ -67,6 +67,13 @@ fn bad_input_is_refused() {
         ..port_kennedy()
     };
     assert!(add_proximity_target(&config, "1234567890", "987654", &too_wide).is_err());
+    let too_small = ProximityTargetInput {
+        radius: 0.5,
+        ..port_kennedy()
+    };
+    let err = add_proximity_target(&config, "1234567890", "987654", &too_small)
+        .expect_err("under 1 km refused");
+    assert!(err.to_string().contains("1 km"));
     let off_the_map = ProximityTargetInput {
         latitude: 95.0,
         ..port_kennedy()
@@ -77,6 +84,24 @@ fn bad_input_is_refused() {
             add_proximity_target(&config, "1234567890", bad_campaign, &port_kennedy()).is_err()
         );
     }
+}
+
+#[test]
+fn one_kilometre_is_the_smallest_radius_in_either_unit() {
+    let config = Config::default();
+    let with = |radius: f64, radius_units: Option<RadiusUnits>| ProximityTargetInput {
+        radius,
+        radius_units,
+        ..port_kennedy()
+    };
+    let add = |target: ProximityTargetInput| {
+        add_proximity_target(&config, "1234567890", "987654", &target)
+    };
+    assert!(add(with(1.0, None)).is_ok());
+    assert!(add(with(0.99, None)).is_err());
+    // 0.7 miles is over a kilometre, 0.5 miles is under it.
+    assert!(add(with(0.7, Some(RadiusUnits::Miles))).is_ok());
+    assert!(add(with(0.5, Some(RadiusUnits::Miles))).is_err());
 }
 
 #[test]

@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `draft_campaign` and `create_pmax_campaign` take `proximity_targets` (a
   centre point and a radius in kilometres or miles, the UI's "Radius"
-  targeting), `excluded_geo_target_ids`, and `positive_geo_target_type` /
+  targeting, from 1 km to 800 km / 500 miles), `excluded_geo_target_ids`, and `positive_geo_target_type` /
   `negative_geo_target_type` (presence, or presence or interest), so a
   campaign can be created with its whole location setup, and a Search
   campaign's can be carried over to Performance Max. `geo_target_ids` may now

@@ -679,6 +679,27 @@ pub struct CreatePmaxCampaignToolParams {
     pub descriptions: Vec<String>,
     /// Business name (max 25 chars).
     pub business_name: String,
+    /// Asset IDs of 1-20 landscape images (1.91:1, at least 600x314). Each is
+    /// an image already in the account: upload it with `upload_image_asset`,
+    /// apply that, and pass the new asset's numeric ID (the end of its
+    /// `customers/{id}/assets/{asset_id}` resource name). Required: Google
+    /// creates the asset group only with its images in the same request.
+    pub marketing_image_asset_ids: Vec<String>,
+    /// Asset IDs of 1-20 square images (1:1, at least 300x300). Required.
+    pub square_marketing_image_asset_ids: Vec<String>,
+    /// Asset IDs of 1-5 square logos (1:1, at least 128x128). Required.
+    pub logo_asset_ids: Vec<String>,
+    /// Asset IDs of up to 20 portrait images (4:5, at least 480x600). Optional.
+    pub portrait_marketing_image_asset_ids: Option<Vec<String>>,
+    /// Asset IDs of landscape logos (4:1, at least 512x128). Optional. With
+    /// Brand Guidelines on, logos of both shapes come to 5 at most.
+    pub landscape_logo_asset_ids: Option<Vec<String>>,
+    /// Brand Guidelines. Default `true`, as Google sets it for a new
+    /// campaign: the business name and the logos are linked to the campaign.
+    /// `false` creates the campaign without Brand Guidelines and links them
+    /// to the asset group. Set at creation only; Google does not let it be
+    /// turned off later.
+    pub brand_guidelines_enabled: Option<bool>,
     /// Geo target constant IDs of the places to target: numbers, found with
     /// `search_geo_targets` (2036 is Australia). May be empty when
     /// `proximity_targets` is given. A radius does not go here.
@@ -2074,7 +2095,7 @@ impl GoogleAdsMcp {
     // ── Phase 5: PMax ─────────────────────────────────────────────────
 
     #[tool(
-        description = "Create a Performance Max campaign with text assets. Locations are geo target constant IDs (geo_target_ids), radius targets around a point (proximity_targets), or both, with optional exclusions and the presence / presence-or-interest location option. Image assets require separate upload. Returns a preview — call confirm_and_apply to execute."
+        description = "Create a Performance Max campaign with its text assets, images and logo in one request. Upload the images first (upload_image_asset, applied) and pass their asset IDs: at least one landscape image, one square image and one square logo, without which Google refuses the whole create. Brand Guidelines is on by default (business name and logo linked to the campaign); brand_guidelines_enabled=false creates it without. Locations are geo target constant IDs (geo_target_ids), radius targets around a point (proximity_targets), or both, with optional exclusions and the presence / presence-or-interest location option. Returns a preview — call confirm_and_apply to execute."
     )]
     async fn create_pmax_campaign(
         &self,
@@ -2105,6 +2126,16 @@ impl GoogleAdsMcp {
                 positive_geo_target_type: params.positive_geo_target_type,
                 negative_geo_target_type: params.negative_geo_target_type,
             },
+            images: tools::pmax::PmaxImageAssets {
+                marketing_image_asset_ids: params.marketing_image_asset_ids,
+                square_marketing_image_asset_ids: params.square_marketing_image_asset_ids,
+                portrait_marketing_image_asset_ids: params
+                    .portrait_marketing_image_asset_ids
+                    .unwrap_or_default(),
+                logo_asset_ids: params.logo_asset_ids,
+                landscape_logo_asset_ids: params.landscape_logo_asset_ids.unwrap_or_default(),
+            },
+            brand_guidelines_enabled: params.brand_guidelines_enabled,
             start_paused,
         }) {
             Ok(preview) => preview.to_string(),

@@ -219,7 +219,7 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | `create_callouts` | Callout extensions |
 | `create_structured_snippets` | Structured snippet extensions |
 | `remove_extension` | Remove a campaign extension (destructive) |
-| `create_pmax_campaign` | Performance Max campaign with text assets; locations by geo target ID or radius, exclusions, presence option |
+| `create_pmax_campaign` | Performance Max campaign with text assets, images and logo (by asset ID) and Brand Guidelines; locations by geo target ID or radius, exclusions, presence option |
 | `add_audience_targeting` | Target audiences (TARGETING/OBSERVATION) |
 | `create_portfolio_bidding_strategy` | Portfolio bidding (CPA, ROAS, impression share) |
 | `create_conversion_action` | Create a conversion action for server-side click uploads (UPLOAD_CLICKS, gclid-based) |

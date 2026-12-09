@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   campaign's can be carried over to Performance Max. `geo_target_ids` may now
   be left out when a radius is given.
 
+- `add_proximity_target` adds a radius target to a campaign that already
+  exists. It adds to the campaign's location targets, it does not replace
+  them. To take it off again, pass its criterion ID to `remove_geo_target`.
+
 ### Fixed
 
 - `draft_campaign` and `create_pmax_campaign` refuse a geo target ID that is

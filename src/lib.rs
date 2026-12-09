@@ -309,6 +309,24 @@ pub struct ExcludeGeoTargetToolParams {
     pub geo_target_id: String,
 }
 
+/// Parameters for adding a radius target to an existing campaign.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddProximityTargetToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// The campaign ID to add the radius target to.
+    pub campaign_id: String,
+    /// Latitude of the centre in decimal degrees (e.g. -32.3705).
+    pub latitude: f64,
+    /// Longitude of the centre in decimal degrees (e.g. 115.7527).
+    pub longitude: f64,
+    /// Radius around the centre, in `radius_units`. At most 800 km / 500 miles.
+    pub radius: f64,
+    /// KILOMETERS (default) or MILES.
+    pub radius_units: Option<tools::geo::RadiusUnits>,
+}
+
 /// Parameters for removing a positive geographic target from a campaign.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1586,6 +1604,35 @@ impl GoogleAdsMcp {
             &cid,
             &params.campaign_id,
             &params.geo_target_id,
+        ) {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Add a radius target to an existing campaign: a centre point (latitude, longitude in decimal degrees) and a radius in kilometres (default) or miles, 'Radius' under Locations in the Google Ads UI. It adds to the campaign's location targets and does not replace them, so it widens where ads run unless the radius lies inside a place already targeted. To take it off again, read its campaign_criterion.criterion_id (campaign_criterion.type = 'PROXIMITY') with run_gaql and pass that to remove_geo_target as geo_target_id. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn add_proximity_target(
+        &self,
+        Parameters(params): Parameters<AddProximityTargetToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+
+        match tools::geo::add_proximity_target(
+            &config,
+            &cid,
+            &params.campaign_id,
+            &tools::geo::ProximityTargetInput {
+                latitude: params.latitude,
+                longitude: params.longitude,
+                radius: params.radius,
+                radius_units: params.radius_units,
+            },
         ) {
             Ok(preview) => preview.to_string(),
             Err(e) => e.to_json().to_string(),

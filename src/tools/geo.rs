@@ -592,6 +592,69 @@ pub fn exclude_geo_target(
     Ok(preview)
 }
 
+/// Add a radius target to a campaign that already exists.
+///
+/// Creates a positive `campaignCriterionOperation` carrying a `proximity`
+/// criterion: "Radius" under Locations in the Google Ads UI. Positive
+/// location targets add up, so this widens where the campaign's ads can
+/// run unless the radius lies inside a place it already targets.
+///
+/// Google assigns the new criterion its ID on apply. To take the radius off
+/// again, read that ID (`campaign_criterion.criterion_id` where
+/// `campaign_criterion.type = 'PROXIMITY'`) and pass it to
+/// [`remove_geo_target`], which removes `campaignCriteria/{campaign}~{id}`
+/// whatever kind of location criterion it is.
+///
+/// Returns a [`ChangePlan`] preview that must be confirmed via
+/// `confirm_and_apply`.
+pub fn add_proximity_target(
+    config: &Config,
+    customer_id: &str,
+    campaign_id: &str,
+    proximity: &ProximityTargetInput,
+) -> Result<serde_json::Value> {
+    check_blocked_operation("add_proximity_target", &config.safety)?;
+
+    let campaign_id = validate_campaign_id(campaign_id)?;
+    let campaign_id = campaign_id.as_str();
+    proximity.validate()?;
+
+    let cid = GoogleAdsClient::normalize_customer_id(customer_id);
+    let campaign_resource = format!("customers/{}/campaigns/{}", cid, campaign_id);
+
+    let operations = vec![json!({
+        "campaignCriterionOperation": {
+            "create": {
+                "campaign": campaign_resource,
+                "proximity": proximity.to_api()
+            }
+        }
+    })];
+
+    let changes = json!({
+        "campaign_id": campaign_id,
+        "latitude": proximity.latitude,
+        "longitude": proximity.longitude,
+        "radius": proximity.radius,
+        "radius_units": proximity.units().as_api_str(),
+        "note": "Adds to the campaign's existing location targets; it does not replace them.",
+    });
+
+    let plan = ChangePlan::new(
+        "add_proximity_target".to_string(),
+        "campaign_criterion".to_string(),
+        campaign_id.to_string(),
+        cid,
+        changes,
+        false,
+        operations,
+    );
+
+    let preview = plan.to_preview();
+    store_plan(plan);
+    Ok(preview)
+}
+
 /// Remove a positively-targeted geographic location from a campaign.
 ///
 /// Use this when a location is currently an *included* target (a positive

@@ -193,6 +193,7 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | `draft_campaign` | Create campaign + ad group + keywords; locations by geo target ID or radius, exclusions, presence option. Defaults to PAUSED; pass `status: "ENABLED"` to opt out. |
 | `update_campaign` | Modify budget, bidding, targeting |
 | `exclude_geo_target` | Exclude a location from a campaign (negative location criterion) |
+| `add_proximity_target` | Add a radius target (centre point and radius) to an existing campaign |
 | `remove_geo_target` | Remove a positively-targeted location from a campaign (destructive) |
 | `add_location_target_with_bid_modifier` | Target a matched location (e.g. a suburb inside a targeted city) and set its bid adjustment in one step |
 | `set_location_bid_modifier` | Set the bid adjustment on a location a campaign already targets |

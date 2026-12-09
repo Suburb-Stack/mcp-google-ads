@@ -19,17 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `create_pmax_campaign` takes `proximity_targets` (a centre point and a
-  radius in kilometres or miles, the UI's "Radius" targeting),
-  `excluded_geo_target_ids`, and `positive_geo_target_type` /
-  `negative_geo_target_type` (presence, or presence or interest), so a Search
-  campaign's location setup can be carried over to Performance Max.
-  `geo_target_ids` may now be left out when a radius is given.
+- `draft_campaign` and `create_pmax_campaign` take `proximity_targets` (a
+  centre point and a radius in kilometres or miles, the UI's "Radius"
+  targeting), `excluded_geo_target_ids`, and `positive_geo_target_type` /
+  `negative_geo_target_type` (presence, or presence or interest), so a
+  campaign can be created with its whole location setup, and a Search
+  campaign's can be carried over to Performance Max. `geo_target_ids` may now
+  be left out when a radius is given.
 
 ### Fixed
 
-- `create_pmax_campaign` refuses a geo target ID that is not a number, in the
-  preview. A radius or a place name passed there used to be accepted by the
+- `draft_campaign` and `create_pmax_campaign` refuse a geo target ID that is
+  not a number, in the preview. A radius or a place name passed there used to be accepted by the
   preview and the dry run and could only fail at Google on apply.
 
 ## [0.13.0-suburbstack.2] - 2026-12-08

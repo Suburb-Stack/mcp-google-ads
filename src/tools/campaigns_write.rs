@@ -8,6 +8,7 @@ use crate::error::Result;
 use crate::models::{AdStatus, GeoTargetType, NextActionHint};
 use crate::safety::guards::{check_blocked_operation, check_budget_cap, validate_final_url};
 use crate::safety::preview::{store_plan, ChangePlan};
+use crate::tools::geo::CampaignLocations;
 
 /// Convert a dollar amount to micros (Google Ads uses micros: $1 = 1_000_000).
 fn dollars_to_micros(dollars: f64) -> i64 {
@@ -34,6 +35,8 @@ pub struct DraftCampaignParams<'a> {
     pub keywords: Vec<KeywordInput>,
     pub geo_target_ids: Vec<String>,
     pub language_ids: Vec<String>,
+    /// Radius targets, exclusions and the location option.
+    pub locations: CampaignLocations,
     /// Lifecycle status to create the campaign in. `None` -> default `PAUSED`.
     pub status: Option<AdStatus>,
 }
@@ -47,6 +50,7 @@ pub struct DraftCampaignParams<'a> {
 pub fn draft_campaign(params: &DraftCampaignParams) -> Result<serde_json::Value> {
     check_budget_cap(params.daily_budget, &params.config.safety)?;
     check_blocked_operation("draft_campaign", &params.config.safety)?;
+    params.locations.validate(&params.geo_target_ids)?;
 
     let cid = crate::client::GoogleAdsClient::normalize_customer_id(params.customer_id);
     let mut operations: Vec<serde_json::Value> = Vec::new();
@@ -90,6 +94,8 @@ pub fn draft_campaign(params: &DraftCampaignParams) -> Result<serde_json::Value>
             .map(|o| o.insert("networkSettings".to_string(), network_settings));
     }
 
+    params.locations.apply_geo_target_type(&mut campaign_create);
+
     // Apply bidding strategy
     apply_bidding_strategy(
         &mut campaign_create,
@@ -117,6 +123,9 @@ pub fn draft_campaign(params: &DraftCampaignParams) -> Result<serde_json::Value>
             }
         }));
     }
+
+    // 3b. Radius targets and excluded locations
+    operations.extend(params.locations.criterion_operations(&campaign_resource));
 
     // 4. Language targets
     for lang_id in &params.language_ids {
@@ -185,6 +194,10 @@ pub fn draft_campaign(params: &DraftCampaignParams) -> Result<serde_json::Value>
         "ad_group_name": params.ad_group_name,
         "keywords_count": params.keywords.len(),
         "geo_targets": params.geo_target_ids,
+        "proximity_targets": params.locations.proximity_targets,
+        "excluded_geo_targets": params.locations.excluded_geo_target_ids,
+        "positive_geo_target_type": params.locations.positive_geo_target_type,
+        "negative_geo_target_type": params.locations.negative_geo_target_type,
         "languages": params.language_ids,
         "status": campaign_status.as_api_str()
     });
@@ -693,6 +706,7 @@ mod tests {
             keywords: vec![],
             geo_target_ids: vec![],
             language_ids: vec![],
+            locations: Default::default(),
             status: None,
         });
 
@@ -719,6 +733,7 @@ mod tests {
             keywords: vec![],
             geo_target_ids: vec![],
             language_ids: vec![],
+            locations: Default::default(),
             status: None,
         });
 
@@ -748,6 +763,7 @@ mod tests {
             }],
             geo_target_ids: vec!["2840".to_string()],
             language_ids: vec!["1000".to_string()],
+            locations: Default::default(),
             status: None,
         });
 
@@ -883,6 +899,7 @@ mod tests {
             keywords: vec![],
             geo_target_ids: vec![],
             language_ids: vec![],
+            locations: Default::default(),
             status: None,
         })
         .unwrap();
@@ -906,6 +923,7 @@ mod tests {
             keywords: vec![],
             geo_target_ids: vec![],
             language_ids: vec![],
+            locations: Default::default(),
             status: Some(AdStatus::Enabled),
         })
         .unwrap();
@@ -930,6 +948,7 @@ mod tests {
             keywords: vec![],
             geo_target_ids: vec![],
             language_ids: vec![],
+            locations: Default::default(),
             status: None,
         })
         .unwrap();
@@ -1219,6 +1238,7 @@ mod tests {
             ],
             geo_target_ids: vec![],
             language_ids: vec![],
+            locations: Default::default(),
             status: None,
         })
         .expect("ok");
@@ -1265,6 +1285,7 @@ mod tests {
             }],
             geo_target_ids: vec![],
             language_ids: vec![],
+            locations: Default::default(),
             status: None,
         })
         .expect_err("invalid final_url rejected");

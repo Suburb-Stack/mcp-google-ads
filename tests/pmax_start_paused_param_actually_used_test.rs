@@ -18,10 +18,7 @@ fn base(config: &Config, start_paused: bool) -> CreatePmaxCampaignParams<'_> {
         descriptions: vec!["D1".into(), "D2".into()],
         business_name: "BizCo",
         geo_target_ids: vec!["2840".into()],
-        proximity_targets: vec![],
-        excluded_geo_target_ids: vec![],
-        positive_geo_target_type: None,
-        negative_geo_target_type: None,
+        locations: Default::default(),
         start_paused,
     }
 }

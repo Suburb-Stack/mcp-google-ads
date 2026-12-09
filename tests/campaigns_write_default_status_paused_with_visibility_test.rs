@@ -20,6 +20,7 @@ fn p<'a>(config: &'a Config, status: Option<AdStatus>) -> DraftCampaignParams<'a
         keywords: vec![],
         geo_target_ids: vec![],
         language_ids: vec![],
+        locations: Default::default(),
         status,
     }
 }

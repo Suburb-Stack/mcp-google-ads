@@ -190,7 +190,7 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 
 | Tool | Description |
 |------|-------------|
-| `draft_campaign` | Create campaign + ad group + keywords. Defaults to PAUSED; pass `status: "ENABLED"` to opt out. |
+| `draft_campaign` | Create campaign + ad group + keywords; locations by geo target ID or radius, exclusions, presence option. Defaults to PAUSED; pass `status: "ENABLED"` to opt out. |
 | `update_campaign` | Modify budget, bidding, targeting |
 | `exclude_geo_target` | Exclude a location from a campaign (negative location criterion) |
 | `remove_geo_target` | Remove a positively-targeted location from a campaign (destructive) |

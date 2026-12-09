@@ -1,9 +1,12 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::client::GoogleAdsClient;
 use crate::config::Config;
 use crate::error::{McpGoogleAdsError, Result};
 use crate::gaql;
+use crate::models::GeoTargetType;
 use crate::safety::guards::check_blocked_operation;
 use crate::safety::preview::{store_plan, ChangePlan};
 
@@ -11,6 +14,186 @@ use crate::safety::preview::{store_plan, ChangePlan};
 /// Google geo target constant IDs are short numeric identifiers; anything
 /// longer is a malformed input rather than a real location.
 const MAX_GEO_TARGET_ID_LEN: usize = 12;
+
+/// Unit of a proximity target's radius.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RadiusUnits {
+    #[default]
+    Kilometers,
+    Miles,
+}
+
+impl RadiusUnits {
+    /// String representation matching the Google Ads REST API enum value.
+    pub fn as_api_str(&self) -> &'static str {
+        match self {
+            RadiusUnits::Kilometers => "KILOMETERS",
+            RadiusUnits::Miles => "MILES",
+        }
+    }
+
+    /// Google's largest radius: 800 km, 500 miles.
+    fn max_radius(&self) -> f64 {
+        match self {
+            RadiusUnits::Kilometers => 800.0,
+            RadiusUnits::Miles => 500.0,
+        }
+    }
+}
+
+/// A radius around a point: "Radius" location targeting in the Google Ads UI.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProximityTargetInput {
+    /// Latitude of the centre in decimal degrees (e.g. -32.3705).
+    pub latitude: f64,
+    /// Longitude of the centre in decimal degrees (e.g. 115.7527).
+    pub longitude: f64,
+    /// Radius around the centre, in `radius_units`. At most 800 km / 500 miles.
+    pub radius: f64,
+    /// KILOMETERS (default) or MILES.
+    pub radius_units: Option<RadiusUnits>,
+}
+
+impl ProximityTargetInput {
+    fn units(&self) -> RadiusUnits {
+        self.radius_units.unwrap_or_default()
+    }
+
+    fn validate(&self) -> Result<()> {
+        if !self.latitude.is_finite() || !(-90.0..=90.0).contains(&self.latitude) {
+            return Err(McpGoogleAdsError::Validation(format!(
+                "Proximity target latitude must be between -90 and 90, got {}",
+                self.latitude
+            )));
+        }
+        if !self.longitude.is_finite() || !(-180.0..=180.0).contains(&self.longitude) {
+            return Err(McpGoogleAdsError::Validation(format!(
+                "Proximity target longitude must be between -180 and 180, got {}",
+                self.longitude
+            )));
+        }
+        let units = self.units();
+        if !self.radius.is_finite() || self.radius <= 0.0 || self.radius > units.max_radius() {
+            return Err(McpGoogleAdsError::Validation(format!(
+                "Proximity target radius must be above 0 and at most {} {}, got {}",
+                units.max_radius(),
+                units.as_api_str(),
+                self.radius
+            )));
+        }
+        Ok(())
+    }
+
+    /// The `proximity` body of a campaign criterion.
+    fn to_api(&self) -> serde_json::Value {
+        json!({
+            "geoPoint": {
+                "latitudeInMicroDegrees": (self.latitude * 1_000_000.0).round() as i64,
+                "longitudeInMicroDegrees": (self.longitude * 1_000_000.0).round() as i64
+            },
+            "radius": self.radius,
+            "radiusUnits": self.units().as_api_str()
+        })
+    }
+}
+
+/// A geo target constant ID is a number (2036 is Australia). Anything else,
+/// a place name or a radius, used to go into the plan unchecked and fail only
+/// at Google.
+pub(crate) fn validate_geo_target_id(geo_id: &str, param: &str) -> Result<()> {
+    if geo_id.is_empty() || !geo_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err(McpGoogleAdsError::Validation(format!(
+            "{} takes numeric geo target constant IDs (find them with search_geo_targets), got '{}'. \
+             For a radius around a point use proximity_targets.",
+            param, geo_id
+        )));
+    }
+    Ok(())
+}
+
+/// Location targeting a campaign create accepts beyond plain geo target IDs:
+/// radius targets, exclusions and the location option. Shared by
+/// `draft_campaign` and `create_pmax_campaign`.
+#[derive(Debug, Clone, Default)]
+pub struct CampaignLocations {
+    /// Radius targets, each a centre point and a radius.
+    pub proximity_targets: Vec<ProximityTargetInput>,
+    /// Geo target constant IDs to exclude.
+    pub excluded_geo_target_ids: Vec<String>,
+    /// Who counts as in a targeted location. `None` leaves Google's default
+    /// (presence or interest).
+    pub positive_geo_target_type: Option<GeoTargetType>,
+    /// Who counts as in an excluded location. `None` leaves Google's default.
+    pub negative_geo_target_type: Option<GeoTargetType>,
+}
+
+impl CampaignLocations {
+    /// Check the campaign's targeted IDs together with everything held here.
+    pub fn validate(&self, geo_target_ids: &[String]) -> Result<()> {
+        for geo_id in geo_target_ids {
+            validate_geo_target_id(geo_id, "geo_target_ids")?;
+        }
+        for geo_id in &self.excluded_geo_target_ids {
+            validate_geo_target_id(geo_id, "excluded_geo_target_ids")?;
+        }
+        for proximity in &self.proximity_targets {
+            proximity.validate()?;
+        }
+        Ok(())
+    }
+
+    /// Set `geoTargetTypeSetting` on a campaign create body, when either side
+    /// was chosen. Left out, the field is not sent.
+    pub fn apply_geo_target_type(&self, campaign_create: &mut serde_json::Value) {
+        let mut setting = serde_json::Map::new();
+        if let Some(pos) = self.positive_geo_target_type {
+            setting.insert("positiveGeoTargetType".to_string(), json!(pos.as_api_str()));
+        }
+        if let Some(neg) = self.negative_geo_target_type {
+            setting.insert("negativeGeoTargetType".to_string(), json!(neg.as_api_str()));
+        }
+        if setting.is_empty() {
+            return;
+        }
+        if let Some(obj) = campaign_create.as_object_mut() {
+            obj.insert(
+                "geoTargetTypeSetting".to_string(),
+                serde_json::Value::Object(setting),
+            );
+        }
+    }
+
+    /// The campaign criterion creates for the radius targets and exclusions.
+    pub fn criterion_operations(&self, campaign_resource: &str) -> Vec<serde_json::Value> {
+        let mut operations = Vec::new();
+        for proximity in &self.proximity_targets {
+            operations.push(json!({
+                "campaignCriterionOperation": {
+                    "create": {
+                        "campaign": campaign_resource,
+                        "proximity": proximity.to_api()
+                    }
+                }
+            }));
+        }
+        for geo_id in &self.excluded_geo_target_ids {
+            operations.push(json!({
+                "campaignCriterionOperation": {
+                    "create": {
+                        "campaign": campaign_resource,
+                        "negative": true,
+                        "location": {
+                            "geoTargetConstant": format!("geoTargetConstants/{}", geo_id)
+                        }
+                    }
+                }
+            }));
+        }
+        operations
+    }
+}
 
 /// Search for geo target constants by name.
 ///

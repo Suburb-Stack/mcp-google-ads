@@ -107,8 +107,25 @@ pub struct DraftCampaignToolParams {
     pub ad_group_name: Option<String>,
     /// Optional keywords to add to the ad group.
     pub keywords: Option<Vec<tools::campaigns_write::KeywordInput>>,
-    /// Geographic target IDs for campaign targeting.
+    /// Geo target constant IDs of the places to target: numbers, found with
+    /// `search_geo_targets` (2036 is Australia). May be empty when
+    /// `proximity_targets` is given. A radius does not go here.
+    #[serde(default)]
     pub geo_target_ids: Vec<String>,
+    /// Radius targets: each a centre (`latitude`, `longitude` in decimal
+    /// degrees) and a `radius` in `radius_units` (KILOMETERS by default, or
+    /// MILES), e.g. `{"latitude": -32.3705, "longitude": 115.7527, "radius": 20}`.
+    /// "Radius" location targeting in the Google Ads UI.
+    pub proximity_targets: Option<Vec<tools::geo::ProximityTargetInput>>,
+    /// Geo target constant IDs of places to exclude.
+    pub excluded_geo_target_ids: Option<Vec<String>>,
+    /// Who counts as in a targeted location: PRESENCE ("people in or regularly
+    /// in") or PRESENCE_OR_INTEREST. Omitted, Google's default applies
+    /// (PRESENCE_OR_INTEREST).
+    pub positive_geo_target_type: Option<models::GeoTargetType>,
+    /// Who counts as in an excluded location: PRESENCE or
+    /// PRESENCE_OR_INTEREST. Omitted, Google's default applies.
+    pub negative_geo_target_type: Option<models::GeoTargetType>,
     /// Language IDs for campaign targeting.
     pub language_ids: Vec<String>,
     /// Lifecycle status for the new campaign + ad group. Defaults to `PAUSED`
@@ -651,7 +668,7 @@ pub struct CreatePmaxCampaignToolParams {
     /// degrees) and a `radius` in `radius_units` (KILOMETERS by default, or
     /// MILES), e.g. `{"latitude": -32.3705, "longitude": 115.7527, "radius": 20}`.
     /// "Radius" location targeting in the Google Ads UI.
-    pub proximity_targets: Option<Vec<tools::pmax::ProximityTargetInput>>,
+    pub proximity_targets: Option<Vec<tools::geo::ProximityTargetInput>>,
     /// Geo target constant IDs of places to exclude.
     pub excluded_geo_target_ids: Option<Vec<String>>,
     /// Who counts as in a targeted location: PRESENCE ("people in or regularly
@@ -1190,7 +1207,7 @@ impl GoogleAdsMcp {
     // ── Write tools ──────────────────────────────────────────────────────
 
     #[tool(
-        description = "Draft a new campaign (PAUSED) with budget, ad group, and optional keywords. Returns a preview — call confirm_and_apply to execute."
+        description = "Draft a new campaign (PAUSED) with budget, ad group, and optional keywords. Locations are geo target constant IDs (geo_target_ids), radius targets around a point (proximity_targets), or both, with optional exclusions and the presence / presence-or-interest location option. Returns a preview — call confirm_and_apply to execute."
     )]
     async fn draft_campaign(
         &self,
@@ -1222,6 +1239,12 @@ impl GoogleAdsMcp {
             keywords,
             geo_target_ids: params.geo_target_ids,
             language_ids: params.language_ids,
+            locations: tools::geo::CampaignLocations {
+                proximity_targets: params.proximity_targets.unwrap_or_default(),
+                excluded_geo_target_ids: params.excluded_geo_target_ids.unwrap_or_default(),
+                positive_geo_target_type: params.positive_geo_target_type,
+                negative_geo_target_type: params.negative_geo_target_type,
+            },
             status: params.status,
         }) {
             Ok(preview) => preview.to_string(),
@@ -2025,10 +2048,12 @@ impl GoogleAdsMcp {
             descriptions: params.descriptions,
             business_name: &params.business_name,
             geo_target_ids: params.geo_target_ids,
-            proximity_targets: params.proximity_targets.unwrap_or_default(),
-            excluded_geo_target_ids: params.excluded_geo_target_ids.unwrap_or_default(),
-            positive_geo_target_type: params.positive_geo_target_type,
-            negative_geo_target_type: params.negative_geo_target_type,
+            locations: tools::geo::CampaignLocations {
+                proximity_targets: params.proximity_targets.unwrap_or_default(),
+                excluded_geo_target_ids: params.excluded_geo_target_ids.unwrap_or_default(),
+                positive_geo_target_type: params.positive_geo_target_type,
+                negative_geo_target_type: params.negative_geo_target_type,
+            },
             start_paused,
         }) {
             Ok(preview) => preview.to_string(),

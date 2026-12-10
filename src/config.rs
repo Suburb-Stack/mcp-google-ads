@@ -88,6 +88,9 @@ pub struct SafetyConfig {
     pub require_dry_run: bool,
     pub log_file: PathBuf,
     pub blocked_operations: Vec<String>,
+    /// Hosts `upload_image_asset` may fetch an `image_url` from. Empty (the
+    /// default): no URL is fetched, and an image is passed as base64.
+    pub image_url_hosts: Vec<String>,
 }
 
 impl Default for SafetyConfig {
@@ -98,6 +101,7 @@ impl Default for SafetyConfig {
             require_dry_run: true,
             log_file: expand_tilde("~/.mcp-google-ads/audit.log"),
             blocked_operations: Vec::new(),
+            image_url_hosts: Vec::new(),
         }
     }
 }
@@ -126,6 +130,7 @@ impl Config {
     /// | `GOOGLE_ADS_REQUIRE_DRY_RUN` | `true` |
     /// | `GOOGLE_ADS_AUDIT_LOG` | `~/.mcp-google-ads/audit.log` |
     /// | `GOOGLE_ADS_BLOCKED_OPS` | (empty, comma-separated) |
+    /// | `GOOGLE_ADS_IMAGE_URL_HOSTS` | (empty, comma-separated) |
     /// | `GOOGLE_ADS_READ_ONLY` | `false` |
     pub fn load() -> Result<Self> {
         let login_customer_id = std::env::var("GOOGLE_ADS_LOGIN_CUSTOMER_ID")
@@ -151,6 +156,7 @@ impl Config {
                 require_dry_run: env_bool_or("GOOGLE_ADS_REQUIRE_DRY_RUN", true),
                 log_file: env_path_or("GOOGLE_ADS_AUDIT_LOG", "~/.mcp-google-ads/audit.log"),
                 blocked_operations: env_list("GOOGLE_ADS_BLOCKED_OPS"),
+                image_url_hosts: env_list("GOOGLE_ADS_IMAGE_URL_HOSTS"),
             },
             read_only: env_bool_or("GOOGLE_ADS_READ_ONLY", false),
         })

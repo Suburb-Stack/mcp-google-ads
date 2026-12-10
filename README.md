@@ -153,6 +153,7 @@ All configuration is via environment variables. No config files.
 | `GOOGLE_ADS_REQUIRE_DRY_RUN` | `true` | Default dry_run to true on confirm_and_apply |
 | `GOOGLE_ADS_AUDIT_LOG` | `~/.mcp-google-ads/audit.log` | Path for mutation audit log |
 | `GOOGLE_ADS_BLOCKED_OPS` | | Comma-separated list of blocked operations |
+| `GOOGLE_ADS_IMAGE_URL_HOSTS` | | Comma-separated hosts `upload_image_asset` may fetch an `image_url` from (https only, no redirects). Unset: no URL is fetched |
 | `GOOGLE_ADS_READ_ONLY` | `false` | Disable all write tools |
 
 ---
@@ -225,7 +226,7 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | `create_conversion_action` | Create a conversion action for server-side click uploads (UPLOAD_CLICKS, gclid-based) |
 | `set_conversion_action_primary_status` | Mark a conversion action primary or secondary (demote a value-0 signup out of bidding) |
 | `update_keyword_bid` | Modify keyword CPC bid |
-| `upload_image_asset` | Upload base64-encoded image |
+| `upload_image_asset` | Create an image asset from `image_url` (the server fetches the file from an allowed host and converts a WebP) or from base64 data |
 | `upload_text_asset` | Create reusable text asset |
 | `set_campaign_schedule` | Ad scheduling / dayparting |
 | `apply_recommendation` | Apply a Google recommendation, optionally with type-specific `apply_parameters` |

@@ -30,6 +30,7 @@ pub fn test_config() -> Config {
             require_dry_run: false,
             log_file: PathBuf::from("/tmp/__test_audit__.log"),
             blocked_operations: Vec::new(),
+            image_url_hosts: Vec::new(),
         },
         read_only: false,
     }

@@ -794,8 +794,13 @@ pub struct UploadImageAssetToolParams {
     pub customer_id: Option<String>,
     /// Name for the asset.
     pub asset_name: String,
-    /// Base64-encoded image data.
-    pub image_data_base64: String,
+    /// The image's address: an https URL on one of this server's image hosts
+    /// (GOOGLE_ADS_IMAGE_URL_HOSTS). The server fetches the file itself. A JPEG,
+    /// PNG, static GIF or WebP of at most 5120 KB. Preferred over image_data_base64.
+    pub image_url: Option<String>,
+    /// Base64-encoded image data, for an image that is at no URL the server
+    /// can fetch. Pass this or image_url, not both.
+    pub image_data_base64: Option<String>,
 }
 
 /// Parameters for uploading a text asset.
@@ -2251,7 +2256,15 @@ impl GoogleAdsMcp {
 
     // ── Phase 5: Assets ─────────────────────────────────────────────────
 
-    #[tool(description = "Upload an image asset (base64-encoded). Returns a preview.")]
+    #[tool(
+        description = "Upload an image asset from image_url: the server fetches the file, so pass \
+                       the image's address and never its bytes. The URL must be https on one of \
+                       this server's image hosts, and the file a JPEG, PNG, static GIF or WebP of \
+                       at most 5120 KB (a WebP is converted, since Google Ads takes none; an SVG \
+                       is refused). The preview reports the image's type, dimensions \
+                       and the Performance Max slots its shape suits. image_data_base64 is the \
+                       fallback for an image at no fetchable URL. Returns a preview."
+    )]
     async fn upload_image_asset(
         &self,
         Parameters(params): Parameters<UploadImageAssetToolParams>,
@@ -2261,13 +2274,27 @@ impl GoogleAdsMcp {
         }
         let cid = self.resolve_customer_id(params.customer_id.as_deref());
         let config = self.config.clone();
+        let image_url = params.image_url.as_deref().map(str::trim).unwrap_or("");
+        let image_data = params.image_data_base64.as_deref().unwrap_or("");
 
-        match tools::assets::upload_image_asset(
-            &config,
-            &cid,
-            &params.asset_name,
-            &params.image_data_base64,
-        ) {
+        let result = match (image_url.is_empty(), image_data.is_empty()) {
+            (false, true) => {
+                tools::assets::upload_image_asset_from_url(
+                    &config,
+                    &cid,
+                    &params.asset_name,
+                    image_url,
+                )
+                .await
+            }
+            (true, false) => {
+                tools::assets::upload_image_asset(&config, &cid, &params.asset_name, image_data)
+            }
+            _ => Err(error::McpGoogleAdsError::Validation(
+                "Pass exactly one of image_url (preferred) or image_data_base64".to_string(),
+            )),
+        };
+        match result {
             Ok(preview) => preview.to_string(),
             Err(e) => e.to_json().to_string(),
         }

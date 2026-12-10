@@ -494,6 +494,80 @@ pub fn link_asset_to_asset_group(
     Ok(preview)
 }
 
+/// Take an asset off a Performance Max asset group: the reverse of
+/// [`link_asset_to_asset_group`].
+///
+/// Only the link is removed. The asset stays in the account's asset library,
+/// and any other asset group or campaign it is linked to keeps it. A link is
+/// one asset in one field type, so an image linked as both MARKETING_IMAGE and
+/// LOGO is two links and each is removed by its own call.
+///
+/// Google refuses a removal that would leave the asset group under its
+/// minimums (a headline, a landscape image, a square image, a logo...), on
+/// apply: link the replacement first.
+///
+/// Returns a ChangePlan preview that must be confirmed via `confirm_and_apply`.
+pub fn remove_asset_from_asset_group(
+    config: &Config,
+    customer_id: &str,
+    asset_group_id: &str,
+    asset_id: &str,
+    field_type: &str,
+) -> Result<serde_json::Value> {
+    check_blocked_operation("remove_asset_from_asset_group", &config.safety)?;
+
+    // The IDs become a resource name, so they are held to digits.
+    for (id, what) in [(asset_group_id, "Asset group ID"), (asset_id, "Asset ID")] {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(McpGoogleAdsError::Validation(format!(
+                "{what} must be a numeric ID, got '{id}'"
+            )));
+        }
+    }
+
+    let field_type = field_type.to_uppercase();
+    if !VALID_ASSET_GROUP_FIELD_TYPES.contains(&field_type.as_str()) {
+        return Err(McpGoogleAdsError::Validation(format!(
+            "Invalid asset group field type '{}'. Must be one of: {}",
+            field_type,
+            VALID_ASSET_GROUP_FIELD_TYPES.join(", ")
+        )));
+    }
+
+    let cid = crate::client::GoogleAdsClient::normalize_customer_id(customer_id);
+    let resource_name =
+        format!("customers/{cid}/assetGroupAssets/{asset_group_id}~{asset_id}~{field_type}");
+
+    let operation = json!({
+        "assetGroupAssetOperation": {
+            "remove": resource_name
+        }
+    });
+
+    let changes = json!({
+        "action": "REMOVE",
+        "asset_group_id": asset_group_id,
+        "asset_id": asset_id,
+        "field_type": field_type,
+        "resource_name": resource_name,
+        "note": "Removes the link only: the asset stays in the account's asset library. Google refuses it on apply if it would leave the asset group under its minimum for this field type."
+    });
+
+    let plan = ChangePlan::new(
+        "remove_asset_from_asset_group".to_string(),
+        "asset_group_asset".to_string(),
+        asset_group_id.to_string(),
+        cid,
+        changes,
+        false,
+        vec![operation],
+    );
+
+    let preview = plan.to_preview();
+    store_plan(plan);
+    Ok(preview)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -827,5 +901,44 @@ mod tests {
         assert!(result.is_err());
         let err = result.err().map(|e| e.to_string()).unwrap_or_default();
         assert!(err.contains("blocked"));
+    }
+    #[test]
+    fn test_remove_asset_from_asset_group_names_the_link() {
+        let config = Config::default();
+        let preview = remove_asset_from_asset_group(
+            &config,
+            "123-456-7890",
+            "6738426770",
+            "404988595285",
+            "marketing_image",
+        )
+        .unwrap();
+        assert_eq!(preview["operation"], "remove_asset_from_asset_group");
+        assert_eq!(preview["changes"]["action"], "REMOVE");
+        assert_eq!(
+            preview["changes"]["resource_name"],
+            "customers/1234567890/assetGroupAssets/6738426770~404988595285~MARKETING_IMAGE"
+        );
+    }
+
+    #[test]
+    fn test_remove_asset_from_asset_group_refusals() {
+        let config = Config::default();
+        for (group, asset, field_type, why) in [
+            ("", "456", "LOGO", "Asset group ID"),
+            ("123", "", "LOGO", "Asset ID"),
+            ("123~9", "456", "LOGO", "Asset group ID"),
+            ("123", "customers/1/assets/456", "LOGO", "Asset ID"),
+            ("123", "456", "SITELINK", "Invalid asset group field type"),
+        ] {
+            let err = remove_asset_from_asset_group(&config, "123", group, asset, field_type)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(why), "'{err}'");
+        }
+        let mut blocked = Config::default();
+        blocked.safety.blocked_operations = vec!["remove_asset_from_asset_group".to_string()];
+        let err = remove_asset_from_asset_group(&blocked, "123", "123", "456", "LOGO").unwrap_err();
+        assert!(err.to_string().contains("blocked"));
     }
 }

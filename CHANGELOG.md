@@ -5,6 +5,19 @@ All notable changes to `mcp-google-ads` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0-suburbstack.6] - 2026-12-10
+
+### Added
+
+- `remove_asset_from_asset_group`: takes an asset off a Performance Max asset
+  group, by asset group ID, asset ID and the field type it is linked as. The
+  reverse of `link_asset_to_asset_group`, which until now could not be undone:
+  `remove_entity` covers campaigns, ad groups, ads and keywords, and
+  `remove_extension` sitelinks, callouts and snippets. Only the link is
+  removed; the asset stays in the account's asset library. Google refuses, on
+  apply, a removal that would leave the asset group under its minimum for the
+  field type.
+
 ## [0.13.0-suburbstack.5] - 2026-12-10
 
 ### Added

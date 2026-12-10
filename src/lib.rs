@@ -831,6 +831,22 @@ pub struct LinkAssetToAssetGroupToolParams {
     pub field_type: String,
 }
 
+/// Parameters for taking an asset off a Performance Max asset group.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveAssetFromAssetGroupToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// The asset group ID the asset is linked to.
+    pub asset_group_id: String,
+    /// The ID of the asset to take off the asset group.
+    pub asset_id: String,
+    /// The field type the asset is linked as: MARKETING_IMAGE, SQUARE_MARKETING_IMAGE,
+    /// PORTRAIT_MARKETING_IMAGE, LOGO, LANDSCAPE_LOGO, YOUTUBE_VIDEO, HEADLINE,
+    /// DESCRIPTION, LONG_HEADLINE, BUSINESS_NAME, CALL_TO_ACTION_SELECTION.
+    pub field_type: String,
+}
+
 /// Parameters for adding signals to a Performance Max asset group.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -2345,6 +2361,38 @@ impl GoogleAdsMcp {
         ) {
             Ok(preview) => preview.to_string(),
             Err(e) => serde_json::json!({"error": e.to_string()}).to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Take an asset (an image, a logo, a headline...) off a Performance Max asset \
+                       group: the reverse of link_asset_to_asset_group. Removes the link only; the \
+                       asset stays in the account's asset library. Named by asset_group_id, asset_id \
+                       and the field_type it is linked as; find them with run_gaql: SELECT \
+                       asset_group.id, asset.id, asset.name, asset_group_asset.field_type FROM \
+                       asset_group_asset WHERE asset_group_asset.status != 'REMOVED'. Google refuses \
+                       a removal that leaves the asset group under its minimum for that field type, \
+                       so link the replacement first. Returns a preview."
+    )]
+    async fn remove_asset_from_asset_group(
+        &self,
+        Parameters(params): Parameters<RemoveAssetFromAssetGroupToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+
+        match tools::assets::remove_asset_from_asset_group(
+            &config,
+            &cid,
+            &params.asset_group_id,
+            &params.asset_id,
+            &params.field_type,
+        ) {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
         }
     }
 

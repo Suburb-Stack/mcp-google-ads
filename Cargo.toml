@@ -1,6 +1,6 @@
 [package]
 name = "mcp-google-ads"
-version = "0.13.0-suburbstack.4"
+version = "0.13.0-suburbstack.5"
 edition = "2021"
 description = "MCP server for Google Ads — full campaign management with safety guardrails"
 license = "MIT"
@@ -30,6 +30,10 @@ chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
 dirs = "6"
+base64 = "0.22"
+# Decodes a fetched WebP and re-encodes it as a type Google Ads takes. Pure Rust,
+# so the static musl build is unchanged.
+image = { version = "0.25", default-features = false, features = ["webp", "jpeg", "png"] }
 
 [dev-dependencies]
 wiremock = "0.6"

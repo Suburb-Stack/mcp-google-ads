@@ -5,6 +5,31 @@ All notable changes to `mcp-google-ads` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0-suburbstack.5] - 2026-12-10
+
+### Added
+
+- `upload_image_asset` takes `image_url`: the server fetches the file itself,
+  so a caller passes a short address instead of the image's bytes as base64,
+  which a model can truncate or corrupt on the way. The URL must be `https`,
+  without credentials or a port, on a host listed in the new
+  `GOOGLE_ADS_IMAGE_URL_HOSTS` (comma-separated); with none listed no URL is
+  fetched. A redirect is refused, since it could lead off the listed host.
+- The fetched file is checked by its content before anything is planned: a
+  JPEG, PNG or GIF of at most 5120 KB, Google's limit. An SVG or a web page is
+  refused with the reason.
+- A fetched WebP is converted, since Google Ads takes none and an image library
+  on a CDN is often all WebP: to a PNG when it has transparency (a logo), to a
+  JPEG otherwise. The preview says so (`converted_from`).
+- The preview of a URL upload reports the image's type, dimensions and the
+  Performance Max slots its shape suits (`suits_field_types`), so an image of
+  the wrong shape is seen before it is uploaded and linked.
+
+### Changed
+
+- `image_data_base64` is now optional: exactly one of it and `image_url` is
+  passed.
+
 ## [0.13.0-suburbstack.4] - 2026-12-09
 
 ### Fixed

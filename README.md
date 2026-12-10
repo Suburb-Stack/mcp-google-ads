@@ -228,6 +228,7 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | `update_keyword_bid` | Modify keyword CPC bid |
 | `upload_image_asset` | Create an image asset from `image_url` (the server fetches the file from an allowed host and converts a WebP) or from base64 data |
 | `upload_text_asset` | Create reusable text asset |
+| `remove_asset_from_asset_group` | Take an asset (image, logo, headline...) off a Performance Max asset group; the asset stays in the library |
 | `set_campaign_schedule` | Ad scheduling / dayparting |
 | `apply_recommendation` | Apply a Google recommendation, optionally with type-specific `apply_parameters` |
 | `dismiss_recommendation` | Dismiss a recommendation |

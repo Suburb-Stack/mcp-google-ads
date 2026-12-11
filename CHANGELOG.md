@@ -5,6 +5,35 @@ All notable changes to `mcp-google-ads` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0-suburbstack.7] - 2026-12-11
+
+### Added
+
+- `get_ad_schedule_performance`: the "when ads showed" report for one
+  campaign. Impressions, clicks, cost and conversions for every hour of every
+  day of the week, with totals by day and by hour of day, beside the ad
+  schedule the campaign has now. Each hour says whether the ads run in it
+  (`RUNNING`, `NOT_SCHEDULED`, `PARTLY_SCHEDULED`) and at what bid modifier.
+  Hours are in the account's time zone, which is reported.
+- `set_ad_schedule_bid_modifiers`: a bid adjustment for one or more time
+  windows of the week. It lands only on the part of a window in which the ads
+  already run and never changes when they run. A campaign with no ad schedule
+  still runs at all hours afterwards.
+- `exclude_ad_schedule_times`: stops a campaign's ads in one or more time
+  windows. Google Ads has no excluded ad schedule, so the schedule is re-cut
+  to leave the windows out; bid adjustments on the remaining time are kept. A
+  change that would leave no time to run at all is refused.
+- `replace_ad_schedule`: writes a campaign's exact schedule, and an empty one
+  removes it. This is the reverse of the two tools above: their previews carry
+  the whole schedule `before` and `after`.
+
+The three writes read the campaign's schedule first, work on the week as a
+grid of quarter hours and send only the rows that differ, so a row that stays
+as it is is never removed and re-created. They refuse a result that needs more
+than Google's six rows on one day. The existing `set_campaign_schedule` is
+unchanged: it still adds rows as given, which on a campaign with no schedule
+restricts it to those rows.
+
 ## [0.13.0-suburbstack.6] - 2026-12-10
 
 ### Added

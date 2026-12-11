@@ -381,6 +381,57 @@ pub struct RemoveDemographicCriterionToolParams {
     pub criterion_id: String,
 }
 
+/// Parameters for the "when ads showed" report.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AdSchedulePerformanceParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// The campaign to report on.
+    pub campaign_id: String,
+    /// Start date YYYY-MM-DD (default: last 30 days)
+    pub date_range_start: Option<String>,
+    /// End date YYYY-MM-DD
+    pub date_range_end: Option<String>,
+}
+
+/// Parameters for giving time windows a bid adjustment.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetAdScheduleBidModifiersToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// The campaign whose ad schedule bids are adjusted.
+    pub campaign_id: String,
+    /// The time windows and the bid adjustment each gets.
+    pub windows: Vec<tools::ad_schedule::BidWindow>,
+}
+
+/// Parameters for stopping ads in time windows.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExcludeAdScheduleTimesToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// The campaign whose ads stop in the windows.
+    pub campaign_id: String,
+    /// The time windows in which the ads stop showing.
+    pub windows: Vec<tools::ad_schedule::ExcludedWindow>,
+}
+
+/// Parameters for writing an exact ad schedule.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReplaceAdScheduleToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// The campaign whose ad schedule is replaced.
+    pub campaign_id: String,
+    /// Every row the campaign should have afterwards. Empty removes the ad
+    /// schedule, so the ads run at all hours.
+    pub schedules: Vec<tools::ad_schedule::ScheduleRowInput>,
+}
+
 /// Parameters for the matched locations report.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -2444,6 +2495,120 @@ impl GoogleAdsMcp {
             &params.campaign_id,
             params.schedules,
         ) {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
+        }
+    }
+
+    #[tool(
+        description = "When a campaign's ads showed: impressions, clicks, cost and conversions for every hour of every day of the week (`hours`), with totals by day (`by_day_of_week`) and by hour of day (`by_hour_of_day`), beside the campaign's current ad schedule (`schedule`, each row with its bid_modifier). Each hour has `status`: RUNNING (with its bid_modifier, 1.0 when none is set), NOT_SCHEDULED or PARTLY_SCHEDULED. `has_schedule: false` means the campaign has no ad schedule and runs at all hours. Hours are in the account's time zone (`time_zone`). Defaults to the last 30 days; pass a date range for longer history."
+    )]
+    async fn get_ad_schedule_performance(
+        &self,
+        Parameters(params): Parameters<AdSchedulePerformanceParams>,
+    ) -> String {
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let campaign_id = params.campaign_id;
+        let ds = params.date_range_start;
+        let de = params.date_range_end;
+        self.run_tool(|client| async move {
+            tools::ad_schedule::get_ad_schedule_performance(
+                &client,
+                &cid,
+                &campaign_id,
+                ds.as_deref(),
+                de.as_deref(),
+            )
+            .await
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Give one or more time windows of a campaign's week a bid adjustment (ad schedule bid modifiers). Each window names its days, a start and end time in the account's time zone, and bid_modifier, a multiplier between 0.1 and 10.0: 1.0 = no adjustment, 0.8 = -20%, 1.2 = +20%. The adjustment lands only on the part of a window in which the ads already run; it never changes when the ads run, and a campaign with no ad schedule still runs at all hours afterwards. The campaign's schedule rows are re-cut as needed (Google allows 6 rows a day). A window cannot cross midnight. The preview shows the whole schedule before and after. Google documents Smart Bidding strategies as not using ad schedule bid adjustments. Reversible with replace_ad_schedule and the preview's `before` rows. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn set_ad_schedule_bid_modifiers(
+        &self,
+        Parameters(params): Parameters<SetAdScheduleBidModifiersToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+        let client = match GoogleAdsClient::new(&config) {
+            Ok(c) => c,
+            Err(e) => return e.to_json().to_string(),
+        };
+        match tools::ad_schedule::set_ad_schedule_bid_modifiers(
+            &config,
+            &client,
+            &cid,
+            &params.campaign_id,
+            &params.windows,
+        )
+        .await
+        {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Stop a campaign's ads showing in one or more time windows of the week. Each window names its days and a start and end time in the account's time zone. Google Ads has no excluded ad schedule, so the campaign's schedule is re-cut to leave the windows out: a campaign with no ad schedule gets rows for every other hour. Bid adjustments on the remaining time are kept. Refused when it would leave no time to run at all. A window cannot cross midnight. The preview shows the whole schedule before and after. Reversible with replace_ad_schedule and the preview's `before` rows. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn exclude_ad_schedule_times(
+        &self,
+        Parameters(params): Parameters<ExcludeAdScheduleTimesToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+        let client = match GoogleAdsClient::new(&config) {
+            Ok(c) => c,
+            Err(e) => return e.to_json().to_string(),
+        };
+        match tools::ad_schedule::exclude_ad_schedule_times(
+            &config,
+            &client,
+            &cid,
+            &params.campaign_id,
+            &params.windows,
+        )
+        .await
+        {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Write a campaign's exact ad schedule, replacing whatever it has: `schedules` is every row it should have afterwards (day_of_week, start and end time, optional bid_modifier). An empty list removes the ad schedule, so the ads run at all hours. Rows already there with the same window and bid modifier are not touched. This is how set_ad_schedule_bid_modifiers and exclude_ad_schedule_times are undone: pass the `before` rows from that change's preview. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn replace_ad_schedule(
+        &self,
+        Parameters(params): Parameters<ReplaceAdScheduleToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+        let client = match GoogleAdsClient::new(&config) {
+            Ok(c) => c,
+            Err(e) => return e.to_json().to_string(),
+        };
+        match tools::ad_schedule::replace_ad_schedule(
+            &config,
+            &client,
+            &cid,
+            &params.campaign_id,
+            &params.schedules,
+        )
+        .await
+        {
             Ok(preview) => preview.to_string(),
             Err(e) => e.to_json().to_string(),
         }

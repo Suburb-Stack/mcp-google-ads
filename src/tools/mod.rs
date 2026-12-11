@@ -1,5 +1,6 @@
 pub mod accounts;
 pub mod ad_groups_write;
+pub mod ad_schedule;
 pub mod ads;
 pub mod ads_write;
 pub mod assets;

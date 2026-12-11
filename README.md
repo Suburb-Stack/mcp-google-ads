@@ -160,7 +160,7 @@ All configuration is via environment variables. No config files.
 
 ## Tools
 
-### Read (20 tools)
+### Read (21 tools)
 
 | Tool | Description |
 |------|-------------|
@@ -178,6 +178,7 @@ All configuration is via environment variables. No config files.
 | `search_geo_targets` | Find location IDs for geo-targeting |
 | `get_geo_performance` | Performance breakdown by location |
 | `get_matched_locations` | Matched locations for a campaign at suburb/postcode level, with names, metrics and whether each is targeted, excluded or not a target |
+| `get_ad_schedule_performance` | When a campaign's ads showed: metrics for every hour of every day of the week, with totals by day and by hour, beside the campaign's current ad schedule and its bid adjustments |
 | `list_recommendations` | Active Google Ads recommendations |
 | `list_extensions` | List campaign extensions (sitelinks, callouts, snippets) |
 | `discover_keywords` | Keyword ideas from seed keywords (Keyword Planner) |
@@ -185,7 +186,7 @@ All configuration is via environment variables. No config files.
 | `get_policy_issues` | Disapproved or limited ads and policy violations |
 | `get_conversion_actions` | Conversion actions configured in the account |
 
-### Write (43 tools)
+### Write (46 tools)
 
 All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` to execute.
 
@@ -230,6 +231,9 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | `upload_text_asset` | Create reusable text asset |
 | `remove_asset_from_asset_group` | Take an asset (image, logo, headline...) off a Performance Max asset group; the asset stays in the library |
 | `set_campaign_schedule` | Ad scheduling / dayparting |
+| `set_ad_schedule_bid_modifiers` | Give time windows of the week a bid adjustment, re-cutting the ad schedule rows as needed; never changes when the ads run |
+| `exclude_ad_schedule_times` | Stop a campaign's ads in time windows of the week, keeping the bid adjustments on the rest |
+| `replace_ad_schedule` | Write a campaign's exact ad schedule (empty = run at all hours); the reverse of the two above |
 | `apply_recommendation` | Apply a Google recommendation, optionally with type-specific `apply_parameters` |
 | `dismiss_recommendation` | Dismiss a recommendation |
 | `pause_entity` | Pause campaign/ad group/ad/keyword |

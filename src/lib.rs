@@ -458,6 +458,18 @@ pub struct ExcludeAdScheduleTimesToolParams {
     pub windows: Vec<tools::ad_schedule::ExcludedWindow>,
 }
 
+/// Parameters for starting ads again in time windows.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IncludeAdScheduleTimesToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// The campaign whose ads start again in the windows.
+    pub campaign_id: String,
+    /// The time windows in which the ads start showing again.
+    pub windows: Vec<tools::ad_schedule::IncludedWindow>,
+}
+
 /// Parameters for writing an exact ad schedule.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -2691,7 +2703,37 @@ impl GoogleAdsMcp {
     }
 
     #[tool(
-        description = "Write a campaign's exact ad schedule, replacing whatever it has: `schedules` is every row it should have afterwards (day_of_week, start and end time, optional bid_modifier). An empty list removes the ad schedule, so the ads run at all hours. Rows already there with the same window and bid modifier are not touched. This is how set_ad_schedule_bid_modifiers and exclude_ad_schedule_times are undone: pass the `before` rows from that change's preview. Returns a preview — call confirm_and_apply to execute."
+        description = "Start a campaign's ads showing again in one or more time windows of the week that its ad schedule leaves out: the reverse direction of exclude_ad_schedule_times. Each window names its days and a start and end time in the account's time zone. The schedule is re-cut to take the windows in. The added time has no bid adjustment, and bid adjustments on the time that already runs are kept. Refused for a campaign with no ad schedule (it already runs at all hours) and when the ads already run in every window. A window cannot cross midnight. Works on Search and Performance Max campaigns. The preview shows the whole schedule before and after. Reversible with replace_ad_schedule and the preview's `before` rows. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn include_ad_schedule_times(
+        &self,
+        Parameters(params): Parameters<IncludeAdScheduleTimesToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+        let client = match GoogleAdsClient::new(&config) {
+            Ok(c) => c,
+            Err(e) => return e.to_json().to_string(),
+        };
+        match tools::ad_schedule::include_ad_schedule_times(
+            &config,
+            &client,
+            &cid,
+            &params.campaign_id,
+            &params.windows,
+        )
+        .await
+        {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Write a campaign's exact ad schedule, replacing whatever it has: `schedules` is every row it should have afterwards (day_of_week, start and end time, optional bid_modifier). An empty list removes the ad schedule, so the ads run at all hours. Rows already there with the same window and bid modifier are not touched. This is how set_ad_schedule_bid_modifiers, exclude_ad_schedule_times and include_ad_schedule_times are undone: pass the `before` rows from that change's preview. Returns a preview — call confirm_and_apply to execute."
     )]
     async fn replace_ad_schedule(
         &self,

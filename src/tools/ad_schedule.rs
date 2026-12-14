@@ -1,6 +1,6 @@
 //! When a campaign's ads show, and what they bid then.
 //!
-//! One read and three writes, all working on the campaign's ad schedule as a
+//! One read and four writes, all working on the campaign's ad schedule as a
 //! whole week:
 //!
 //! * [`get_ad_schedule_performance`]: the "when ads showed" report, by day of
@@ -9,8 +9,11 @@
 //!   windows. It never changes WHEN the ads run.
 //! * [`exclude_ad_schedule_times`]: stops the ads in one or more time windows.
 //!   It never changes a bid adjustment on the time that is left.
+//! * [`include_ad_schedule_times`]: starts the ads again in one or more time
+//!   windows the schedule leaves out. It never changes a bid adjustment on the
+//!   time that already runs.
 //! * [`replace_ad_schedule`]: writes an exact schedule. The reverse of the
-//!   other two.
+//!   other three.
 //!
 //! Google Ads has no "excluded" ad schedule: a campaign with no schedule rows
 //! runs at all hours, and a campaign with rows runs only inside them. A bid
@@ -98,6 +101,22 @@ pub struct BidWindow {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExcludedWindow {
+    /// Days of the week the window applies to: MONDAY … SUNDAY.
+    pub days: Vec<String>,
+    /// Hour the window starts, 0-23, in the account's time zone.
+    pub start_hour: u32,
+    /// Minute the window starts: 0, 15, 30 or 45 (default 0).
+    pub start_minute: Option<u32>,
+    /// Hour the window ends, 1-24. 24 is midnight at the end of the day.
+    pub end_hour: u32,
+    /// Minute the window ends: 0, 15, 30 or 45 (default 0).
+    pub end_minute: Option<u32>,
+}
+
+/// A time window on one or more days in which the ads start showing again.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IncludedWindow {
     /// Days of the week the window applies to: MONDAY … SUNDAY.
     pub days: Vec<String>,
     /// Hour the window starts, 0-23, in the account's time zone.
@@ -419,6 +438,36 @@ pub fn apply_exclusions(grid: &Grid, windows: &[ExcludedWindow]) -> Result<(Grid
         }
     }
     Ok((after, removed))
+}
+
+/// Start the ads in every quarter hour of the windows in which they do not
+/// run now, with no bid adjustment. Time that already runs keeps its bid
+/// adjustment. Returns the new grid and the minutes of running time added.
+pub fn apply_inclusions(grid: &Grid, windows: &[IncludedWindow]) -> Result<(Grid, u32)> {
+    if windows.is_empty() {
+        return Err(McpGoogleAdsError::Validation(
+            "At least one window is required".to_string(),
+        ));
+    }
+    let mut after = *grid;
+    let mut added = 0u32;
+    for window in windows {
+        let (start, end) = window_slots(
+            window.start_hour,
+            window.start_minute,
+            window.end_hour,
+            window.end_minute,
+        )?;
+        for day in window_days(&window.days)? {
+            for slot in after[day][start..end].iter_mut() {
+                if slot.is_none() {
+                    *slot = Some(NO_ADJUSTMENT);
+                    added += MINUTES_PER_SLOT;
+                }
+            }
+        }
+    }
+    Ok((after, added))
 }
 
 /// The rows an exact schedule asks for, checked: no overlap on a day.
@@ -954,14 +1003,67 @@ pub async fn exclude_ad_schedule_times(
     )
 }
 
+/// Start a campaign's ads again in one or more time windows its ad schedule
+/// leaves out.
+///
+/// The schedule is re-cut to take the windows in; the added time carries no
+/// bid adjustment, and bid adjustments on the time that already runs are
+/// kept. A campaign with no ad schedule already runs at all hours, so there
+/// is nothing to include and the call is refused, as it is when the ads
+/// already run in every one of the windows. When the result runs at all
+/// hours with no adjustment anywhere, the schedule is removed.
+///
+/// Returns a [`ChangePlan`] preview carrying the whole schedule `before` and
+/// `after`, to be confirmed via `confirm_and_apply`. Reversible with
+/// [`replace_ad_schedule`] and the `before` rows.
+pub async fn include_ad_schedule_times(
+    config: &Config,
+    client: &GoogleAdsClient,
+    customer_id: &str,
+    campaign_id: &str,
+    windows: &[IncludedWindow],
+) -> Result<serde_json::Value> {
+    check_blocked_operation("include_ad_schedule_times", &config.safety)?;
+    let campaign = validate_campaign_id(campaign_id)?;
+    apply_inclusions(&[[None; SLOTS_PER_DAY]; 7], windows)?;
+
+    let before = fetch_schedule_rows(client, customer_id, &campaign).await?;
+    if before.is_empty() {
+        return Err(McpGoogleAdsError::Validation(
+            "The campaign has no ad schedule, so its ads already run at all hours".to_string(),
+        ));
+    }
+    let before_grid = grid_from_rows(&before);
+    let (grid, added) = apply_inclusions(&before_grid, windows)?;
+    if added == 0 {
+        return Err(McpGoogleAdsError::Validation(
+            "The campaign's ads already run in all of those windows".to_string(),
+        ));
+    }
+    let after = rows_from_grid(&grid);
+    draft_schedule_change(
+        "include_ad_schedule_times",
+        customer_id,
+        &campaign,
+        &before,
+        &after,
+        json!({
+            "windows": windows,
+            "minutes_added": added,
+            "running_minutes_before": running_minutes(&before_grid),
+            "changes_when_ads_run": true,
+        }),
+    )
+}
+
 /// Write an exact ad schedule, replacing whatever the campaign has.
 ///
 /// `schedules` is every row the campaign should have afterwards. An empty
 /// list removes the ad schedule, so the ads run at all hours. Rows that are
 /// already there with the same window and bid modifier are not touched.
 ///
-/// This is how a change made by [`set_ad_schedule_bid_modifiers`] or
-/// [`exclude_ad_schedule_times`] is undone: pass the `before` rows of that
+/// This is how a change made by [`set_ad_schedule_bid_modifiers`],
+/// [`exclude_ad_schedule_times`] or [`include_ad_schedule_times`] is undone: pass the `before` rows of that
 /// change's preview.
 pub async fn replace_ad_schedule(
     config: &Config,
@@ -1096,6 +1198,61 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!((rows[0].start, rows[0].end), (24, 96));
         assert_eq!(rows[0].modifier, to_millionths(0.9));
+    }
+
+    fn included(days: &[&str], start: u32, end: u32) -> IncludedWindow {
+        IncludedWindow {
+            days: days.iter().map(|d| d.to_string()).collect(),
+            start_hour: start,
+            start_minute: None,
+            end_hour: end,
+            end_minute: None,
+        }
+    }
+
+    #[test]
+    fn an_inclusion_adds_only_time_that_did_not_run_and_keeps_bid_adjustments() {
+        // Monday 08:00-17:00 at 0.9. Including 06:00-10:00 adds two hours.
+        let before = vec![row(0, 8, 17, 0.9)];
+        let (grid, added) =
+            apply_inclusions(&grid_from_rows(&before), &[included(&["MONDAY"], 6, 10)]).unwrap();
+        assert_eq!(added, 2 * 60);
+        let rows = rows_from_grid(&grid);
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].start, rows[0].end), (24, 32));
+        assert_eq!(rows[0].modifier, NO_ADJUSTMENT);
+        assert_eq!((rows[1].start, rows[1].end), (32, 68));
+        assert_eq!(rows[1].modifier, to_millionths(0.9));
+    }
+
+    #[test]
+    fn an_inclusion_on_another_day_leaves_the_scheduled_day_alone() {
+        let before = vec![row(0, 8, 17, 1.0)];
+        let (grid, added) =
+            apply_inclusions(&grid_from_rows(&before), &[included(&["TUESDAY"], 8, 17)]).unwrap();
+        assert_eq!(added, 9 * 60);
+        let rows = rows_from_grid(&grid);
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].day, rows[1].day), (0, 1));
+    }
+
+    #[test]
+    fn including_everything_left_out_removes_the_schedule() {
+        let days: Vec<&str> = DAYS.to_vec();
+        let (cut, _) = apply_exclusions(&grid_from_rows(&[]), &[excluded(&days, 0, 5)]).unwrap();
+        let (grid, added) = apply_inclusions(&cut, &[included(&days, 0, 5)]).unwrap();
+        assert_eq!(added, 7 * 5 * 60);
+        assert!(rows_from_grid(&grid).is_empty());
+    }
+
+    #[test]
+    fn an_inclusion_of_time_that_already_runs_adds_nothing() {
+        let before = vec![row(0, 8, 17, 0.9)];
+        let (grid, added) =
+            apply_inclusions(&grid_from_rows(&before), &[included(&["MONDAY"], 9, 12)]).unwrap();
+        assert_eq!(added, 0);
+        assert_eq!(grid, grid_from_rows(&before));
+        assert!(apply_inclusions(&grid, &[]).is_err());
     }
 
     #[test]

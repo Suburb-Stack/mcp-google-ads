@@ -187,7 +187,7 @@ All configuration is via environment variables. No config files.
 | `get_policy_issues` | Disapproved or limited ads and policy violations |
 | `get_conversion_actions` | Conversion actions configured in the account |
 
-### Write (48 tools)
+### Write (49 tools)
 
 All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` to execute.
 
@@ -236,7 +236,8 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | `set_campaign_schedule` | Ad scheduling / dayparting |
 | `set_ad_schedule_bid_modifiers` | Give time windows of the week a bid adjustment, re-cutting the ad schedule rows as needed; never changes when the ads run |
 | `exclude_ad_schedule_times` | Stop a campaign's ads in time windows of the week, keeping the bid adjustments on the rest |
-| `replace_ad_schedule` | Write a campaign's exact ad schedule (empty = run at all hours); the reverse of the two above |
+| `include_ad_schedule_times` | Start a campaign's ads again in time windows of the week its ad schedule leaves out, keeping the bid adjustments on the rest |
+| `replace_ad_schedule` | Write a campaign's exact ad schedule (empty = run at all hours); the reverse of the three above |
 | `apply_recommendation` | Apply a Google recommendation, optionally with type-specific `apply_parameters` |
 | `dismiss_recommendation` | Dismiss a recommendation |
 | `pause_entity` | Pause campaign/ad group/ad/keyword |

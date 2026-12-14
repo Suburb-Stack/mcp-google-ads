@@ -7,8 +7,9 @@ mod common;
 
 use mcp_google_ads::safety::preview::get_plan;
 use mcp_google_ads::tools::ad_schedule::{
-    exclude_ad_schedule_times, get_ad_schedule_performance, replace_ad_schedule,
-    set_ad_schedule_bid_modifiers, BidWindow, ExcludedWindow, ScheduleRowInput,
+    exclude_ad_schedule_times, get_ad_schedule_performance, include_ad_schedule_times,
+    replace_ad_schedule, set_ad_schedule_bid_modifiers, BidWindow, ExcludedWindow, IncludedWindow,
+    ScheduleRowInput,
 };
 use serde_json::json;
 use wiremock::matchers::{body_string_contains, method, path};
@@ -222,6 +223,94 @@ async fn an_exclusion_that_leaves_no_running_time_is_refused() {
     )
     .await;
     assert!(result.is_err());
+}
+
+fn included_window(day: &str, start: u32, end: u32) -> IncludedWindow {
+    IncludedWindow {
+        days: vec![day.into()],
+        start_hour: start,
+        start_minute: None,
+        end_hour: end,
+        end_minute: None,
+    }
+}
+
+#[tokio::test]
+async fn an_inclusion_adds_a_row_and_leaves_the_existing_one_untouched() {
+    let (mock, client) = common::spawn_mock_google_ads().await;
+    mount_schedule(
+        &mock,
+        json!([schedule_row("101", "MONDAY", 8, 17, Some(0.8))]),
+    )
+    .await;
+    let config = common::test_config();
+
+    let preview = include_ad_schedule_times(
+        &config,
+        &client,
+        "1234567890",
+        "555",
+        &[included_window("MONDAY", 6, 10)],
+    )
+    .await
+    .expect("a plan is drafted");
+
+    assert_eq!(preview["operation"], "include_ad_schedule_times");
+    assert_eq!(preview["changes"]["minutes_added"], 120);
+    assert_eq!(preview["changes"]["running_minutes_before"], 540);
+    assert_eq!(preview["changes"]["changes_when_ads_run"], true);
+    // The 08:00-17:00 row keeps its bid adjustment and is not re-created:
+    // only the two new hours are written, with no adjustment.
+    let ops = operations(&preview);
+    assert_eq!(ops.len(), 1);
+    let create = &ops[0]["campaignCriterionOperation"]["create"];
+    assert_eq!(create["adSchedule"]["dayOfWeek"], "MONDAY");
+    assert_eq!(create["adSchedule"]["startHour"], 6);
+    assert_eq!(create["adSchedule"]["endHour"], 8);
+    assert!(create.get("bidModifier").is_none() || create["bidModifier"] == 1.0);
+}
+
+#[tokio::test]
+async fn an_inclusion_is_refused_when_there_is_nothing_to_include() {
+    let config = common::test_config();
+
+    // No ad schedule: the ads already run at all hours.
+    let (mock, client) = common::spawn_mock_google_ads().await;
+    mount_schedule(&mock, json!([])).await;
+    let unscheduled = include_ad_schedule_times(
+        &config,
+        &client,
+        "1234567890",
+        "555",
+        &[included_window("MONDAY", 6, 10)],
+    )
+    .await;
+    assert!(unscheduled.is_err());
+
+    // A window the ads already run in.
+    let (mock, client) = common::spawn_mock_google_ads().await;
+    mount_schedule(&mock, json!([schedule_row("101", "MONDAY", 8, 17, None)])).await;
+    let running = include_ad_schedule_times(
+        &config,
+        &client,
+        "1234567890",
+        "555",
+        &[included_window("MONDAY", 9, 12)],
+    )
+    .await;
+    assert!(running.is_err());
+
+    let mut blocked = common::test_config();
+    blocked.safety.blocked_operations = vec!["include_ad_schedule_times".to_string()];
+    let refused = include_ad_schedule_times(
+        &blocked,
+        &client,
+        "1234567890",
+        "555",
+        &[included_window("TUESDAY", 9, 12)],
+    )
+    .await;
+    assert!(refused.is_err());
 }
 
 #[tokio::test]

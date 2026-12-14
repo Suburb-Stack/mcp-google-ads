@@ -25,6 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `get_campaign_demographics`: reads the demographic criteria set at campaign
   level, with each campaign's channel type. `get_demographics` reads ad groups
   only and never shows a Performance Max campaign's exclusions.
+- `include_ad_schedule_times`: starts a campaign's ads again in one or more
+  time windows its ad schedule leaves out, the reverse direction of
+  `exclude_ad_schedule_times`. The schedule is re-cut to take the windows in;
+  the added time has no bid adjustment and bid adjustments on the time that
+  already runs are kept. Refused for a campaign with no ad schedule, which
+  already runs at all hours, and when the ads already run in every window.
+  The preview carries `minutes_added` and the whole schedule `before` and
+  `after`; `replace_ad_schedule` with the `before` rows undoes it. It works on
+  Search and Performance Max campaigns alike.
 - `ParentalStatus` (`PARENTAL_STATUS_PARENT`, `PARENTAL_STATUS_NOT_A_PARENT`,
   `PARENTAL_STATUS_UNDETERMINED`) for the tools above.
 

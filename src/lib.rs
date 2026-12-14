@@ -381,6 +381,45 @@ pub struct RemoveDemographicCriterionToolParams {
     pub criterion_id: String,
 }
 
+/// Parameters for excluding demographic tiers from campaigns, at campaign level.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExcludeCampaignDemographicsToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// Campaign IDs to exclude the tiers from. Google Ads has no account-level
+    /// demographic exclusion: to cover the whole account, list every campaign.
+    pub campaign_ids: Vec<String>,
+    /// Household income bands to exclude, e.g.
+    /// `["INCOME_RANGE_0_50", "INCOME_RANGE_UNDETERMINED"]`. Bands are
+    /// percentiles: `INCOME_RANGE_90_UP` is the top 10%.
+    pub income_ranges: Option<Vec<models::IncomeRange>>,
+    /// Age brackets to exclude, e.g. `["AGE_RANGE_18_24", "AGE_RANGE_65_UP"]`.
+    pub age_ranges: Option<Vec<models::AgeRange>>,
+    /// Genders to exclude, e.g. `["GENDER_MALE"]`. At most two of the three.
+    pub genders: Option<Vec<models::Gender>>,
+    /// Parental statuses to exclude, e.g. `["PARENTAL_STATUS_NOT_A_PARENT"]`.
+    /// At most two of the three.
+    pub parental_statuses: Option<Vec<models::ParentalStatus>>,
+}
+
+/// Parameters for removing a campaign-level demographic criterion.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveCampaignDemographicCriterionToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// The campaign ID holding the criterion.
+    pub campaign_id: String,
+    /// Fixed criterion ID of the tier — read it from the exclusion's preview
+    /// or `get_campaign_demographics`.
+    /// Income: 510000 Unknown, 510001 lower 50%, 510002-510006 upward.
+    /// Age: 503001-503006 by bracket, 503999 Unknown.
+    /// Gender: 10 male, 11 female, 20 unknown.
+    /// Parental status: 300 parent, 301 not a parent, 302 unknown.
+    pub criterion_id: String,
+}
+
 /// Parameters for the "when ads showed" report.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1950,6 +1989,73 @@ impl GoogleAdsMcp {
         let campaign_id = params.campaign_id;
         self.run_tool(|client| async move {
             tools::demographics::get_demographics(&client, &cid, campaign_id.as_deref()).await
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Exclude demographic tiers (age bracket, gender, household income band, parental status) from one or more campaigns at CAMPAIGN level. Writes one NEGATIVE campaign_criterion per campaign × tier — excluded users never see the ads, which is absolute, not a bid adjustment. Use this for a campaign with no ad groups: Performance Max takes age bracket and gender exclusions here. For a Search campaign use exclude_demographics on its ad groups. Google decides which tiers a campaign type takes; one it does not take is rejected when the plan is applied and nothing in the plan is written. Google Ads has no account-level demographic exclusion: to cover the account, pass every campaign. Bid adjustments are not possible at this level. The preview lists each criterion's id for remove_campaign_demographic_criterion. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn exclude_campaign_demographics(
+        &self,
+        Parameters(params): Parameters<ExcludeCampaignDemographicsToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+
+        match tools::demographics::exclude_campaign_demographics(
+            &config,
+            &cid,
+            &params.campaign_ids,
+            &params.income_ranges.unwrap_or_default(),
+            &params.age_ranges.unwrap_or_default(),
+            &params.genders.unwrap_or_default(),
+            &params.parental_statuses.unwrap_or_default(),
+        ) {
+            Ok(preview) => preview.to_string(),
+            Err(e) => serde_json::json!({"error": e.to_string()}).to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Remove a campaign-level demographic criterion: the reverse of exclude_campaign_demographics. Only a demographic tier's criterion id is accepted, so it cannot remove a campaign's keywords, locations or ad schedule. Destructive — removing a negative row re-opens the campaign to that tier — so requires confirmed_twice. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn remove_campaign_demographic_criterion(
+        &self,
+        Parameters(params): Parameters<RemoveCampaignDemographicCriterionToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+
+        match tools::demographics::remove_campaign_demographic_criterion(
+            &config,
+            &cid,
+            &params.campaign_id,
+            &params.criterion_id,
+        ) {
+            Ok(preview) => preview.to_string(),
+            Err(e) => serde_json::json!({"error": e.to_string()}).to_string(),
+        }
+    }
+
+    #[tool(
+        description = "List the demographic criteria (age bracket, gender, income band, parental status) set at CAMPAIGN level, with each campaign's channel type. A Performance Max campaign's exclusions appear here and never in get_demographics, which reads ad groups. Campaigns with no rows do not appear: they serve to every tier."
+    )]
+    async fn get_campaign_demographics(
+        &self,
+        Parameters(params): Parameters<GetDemographicsToolParams>,
+    ) -> String {
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let campaign_id = params.campaign_id;
+        self.run_tool(|client| async move {
+            tools::demographics::get_campaign_demographics(&client, &cid, campaign_id.as_deref())
+                .await
         })
         .await
     }

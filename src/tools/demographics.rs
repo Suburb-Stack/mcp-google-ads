@@ -1,9 +1,14 @@
 //! Demographic targeting: income band, age bracket and gender exclusions.
 //!
-//! Google exposes these as `AdGroupCriterion` rows, one per (ad group, tier).
-//! They are *ad group* scoped, not campaign scoped — a campaign-level demographic
-//! exclusion does not exist, so excluding a band across a campaign means writing
-//! one criterion per ad group in it.
+//! Google exposes these as `AdGroupCriterion` rows, one per (ad group, tier):
+//! on a Search campaign they are *ad group* scoped, so excluding a band across
+//! a campaign means writing one criterion per ad group in it.
+//!
+//! A campaign with no ad groups (Performance Max) takes them as negative
+//! `CampaignCriterion` rows instead, one per (campaign, tier): the
+//! `*_campaign_*` functions below. There is no account-level demographic
+//! criterion in Google Ads (`CustomerNegativeCriterion` has none), so the
+//! widest a demographic exclusion can be written is one campaign at a time.
 //!
 //! Before this module the only way to apply them was a hand-rolled REST call,
 //! which meant every MCP-built campaign silently shipped without the income
@@ -15,7 +20,7 @@ use std::collections::HashSet;
 use crate::client::GoogleAdsClient;
 use crate::config::Config;
 use crate::error::{McpGoogleAdsError, Result};
-use crate::models::demographic::{AgeRange, Gender, IncomeRange};
+use crate::models::demographic::{AgeRange, Gender, IncomeRange, ParentalStatus};
 use crate::safety::guards::check_blocked_operation;
 use crate::safety::preview::{store_plan, ChangePlan};
 
@@ -480,6 +485,349 @@ pub async fn get_demographics(
     serde_json::to_string_pretty(&result).map_err(Into::into)
 }
 
+/// Exclude demographic tiers from one or more campaigns, at campaign level.
+///
+/// Writes a negative `campaignCriterionOperation` per (campaign × tier). This
+/// is how a campaign with no ad groups is narrowed: Performance Max takes age
+/// bracket and gender exclusions here. Which dimensions a campaign type
+/// accepts is Google's to decide and it is not checked here; a tier the
+/// campaign type does not take is rejected by Google when the plan is applied,
+/// and nothing in that plan is written.
+///
+/// There is no account-level demographic criterion in Google Ads, so an
+/// account-wide exclusion is this call with every campaign's ID.
+///
+/// The criterion is created **by type**, as in [`exclude_demographics`]. The
+/// preview lists the resource name each row will have, which is what
+/// [`remove_campaign_demographic_criterion`] takes to undo it.
+///
+/// Returns a [`ChangePlan`] preview to be confirmed via `confirm_and_apply`.
+/// Reversible (remove the resulting criteria), so no double confirmation.
+pub fn exclude_campaign_demographics(
+    config: &Config,
+    customer_id: &str,
+    campaign_ids: &[String],
+    income_ranges: &[IncomeRange],
+    age_ranges: &[AgeRange],
+    genders: &[Gender],
+    parental_statuses: &[ParentalStatus],
+) -> Result<serde_json::Value> {
+    check_blocked_operation("exclude_campaign_demographics", &config.safety)?;
+
+    if campaign_ids.is_empty() {
+        return Err(McpGoogleAdsError::Validation(
+            "campaign_ids must not be empty — name every campaign the exclusion should cover"
+                .to_string(),
+        ));
+    }
+    if income_ranges.is_empty()
+        && age_ranges.is_empty()
+        && genders.is_empty()
+        && parental_statuses.is_empty()
+    {
+        return Err(McpGoogleAdsError::Validation(
+            "nothing to exclude — supply at least one of income_ranges, age_ranges, genders \
+             or parental_statuses"
+                .to_string(),
+        ));
+    }
+
+    let campaigns = dedupe_preserving_order(
+        &campaign_ids
+            .iter()
+            .map(|id| validate_numeric_id("campaign_id", id))
+            .collect::<Result<Vec<_>>>()?,
+    );
+    let incomes = dedupe_preserving_order(income_ranges);
+    let ages = dedupe_preserving_order(age_ranges);
+    let genders = dedupe_preserving_order(genders);
+    let parents = dedupe_preserving_order(parental_statuses);
+
+    // Excluding every tier of a dimension would stop the campaign serving
+    // entirely. That is never the intent, and Google would accept it silently.
+    for (count, all, what) in [
+        (genders.len(), 3, "all three genders"),
+        (ages.len(), 7, "all seven age brackets"),
+        (incomes.len(), 7, "all seven income bands"),
+        (parents.len(), 3, "all three parental statuses"),
+    ] {
+        if count == all {
+            return Err(McpGoogleAdsError::Validation(format!(
+                "excluding {what} would stop the campaign serving to anyone"
+            )));
+        }
+    }
+
+    // (criterion field, API enum string, fixed criterion ID) per tier.
+    let mut tiers: Vec<(&'static str, &'static str, u64)> = Vec::new();
+    tiers.extend(
+        incomes
+            .iter()
+            .map(|t| ("incomeRange", t.as_api_str(), t.criterion_id())),
+    );
+    tiers.extend(
+        ages.iter()
+            .map(|t| ("ageRange", t.as_api_str(), t.criterion_id())),
+    );
+    tiers.extend(
+        genders
+            .iter()
+            .map(|t| ("gender", t.as_api_str(), t.criterion_id())),
+    );
+    tiers.extend(
+        parents
+            .iter()
+            .map(|t| ("parentalStatus", t.as_api_str(), t.criterion_id())),
+    );
+
+    let total = tiers.len() * campaigns.len();
+    if total > MAX_CRITERIA_PER_PLAN {
+        return Err(McpGoogleAdsError::Validation(format!(
+            "plan would write {} criteria ({} campaigns × {} tiers), over the {} limit — \
+             split it into smaller batches",
+            total,
+            campaigns.len(),
+            tiers.len(),
+            MAX_CRITERIA_PER_PLAN
+        )));
+    }
+
+    let cid = GoogleAdsClient::normalize_customer_id(customer_id);
+
+    let mut operations = Vec::with_capacity(total);
+    let mut criteria = Vec::with_capacity(total);
+    for campaign in &campaigns {
+        let campaign_resource = format!("customers/{}/campaigns/{}", cid, campaign);
+        for &(field, type_value, criterion_id) in &tiers {
+            operations.push(json!({
+                "campaignCriterionOperation": {
+                    "create": {
+                        "campaign": campaign_resource,
+                        "negative": true,
+                        field: { "type": type_value }
+                    }
+                }
+            }));
+            criteria.push(json!({
+                "campaign_id": campaign,
+                "dimension": field,
+                "tier": type_value,
+                "criterion_id": criterion_id.to_string(),
+                "criterion": format!(
+                    "customers/{}/campaignCriteria/{}~{}",
+                    cid, campaign, criterion_id
+                ),
+            }));
+        }
+    }
+
+    let changes = json!({
+        "campaign_ids": campaigns,
+        "campaign_count": campaigns.len(),
+        "income_ranges": incomes.iter().map(|b| b.as_api_str()).collect::<Vec<_>>(),
+        "age_ranges": ages.iter().map(|a| a.as_api_str()).collect::<Vec<_>>(),
+        "genders": genders.iter().map(|g| g.as_api_str()).collect::<Vec<_>>(),
+        "parental_statuses": parents.iter().map(|p| p.as_api_str()).collect::<Vec<_>>(),
+        "criteria_per_campaign": tiers.len(),
+        "total_criteria": total,
+        "criteria": criteria,
+        "negative": true,
+        "level": "CAMPAIGN",
+        "note": "Campaign-level exclusion. Excluded users never see the ads — this is \
+                 absolute, not a bid adjustment. Google rejects a tier the campaign type \
+                 does not take, and then nothing in this plan is written.",
+    });
+
+    let plan = ChangePlan::new(
+        "exclude_campaign_demographics".to_string(),
+        "campaign_criterion".to_string(),
+        campaigns
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "new".to_string()),
+        cid,
+        changes,
+        false,
+        operations,
+    );
+
+    let preview = plan.to_preview();
+    store_plan(plan);
+    Ok(preview)
+}
+
+/// Remove a campaign-level demographic criterion: the reverse of
+/// [`exclude_campaign_demographics`].
+///
+/// `criterion_id` is the fixed ID for the tier, from the exclusion's preview,
+/// `get_campaign_demographics`, or the `criterion_id()` methods on the enums
+/// in [`crate::models::demographic`]. An ID that is not a demographic tier is
+/// refused here: the same resource name shape holds a campaign's keywords,
+/// locations and ad schedule, and this tool must not be a way to remove those.
+///
+/// Requires double confirmation: dropping a negative row re-opens the campaign
+/// to a tier the advertiser deliberately excluded.
+pub fn remove_campaign_demographic_criterion(
+    config: &Config,
+    customer_id: &str,
+    campaign_id: &str,
+    criterion_id: &str,
+) -> Result<serde_json::Value> {
+    check_blocked_operation("remove_campaign_demographic_criterion", &config.safety)?;
+
+    let campaign = validate_numeric_id("campaign_id", campaign_id)?;
+    let criterion = validate_numeric_id("criterion_id", criterion_id)?;
+    let (dimension, tier) = demographic_tier_of(&criterion).ok_or_else(|| {
+        McpGoogleAdsError::Validation(format!(
+            "criterion_id {criterion} is not a demographic tier — income is 510000-510006, \
+             age 503001-503006 and 503999, gender 10, 11 and 20, parental status 300-302"
+        ))
+    })?;
+
+    let cid = GoogleAdsClient::normalize_customer_id(customer_id);
+    let resource = format!(
+        "customers/{}/campaignCriteria/{}~{}",
+        cid, campaign, criterion
+    );
+
+    let operations = vec![json!({
+        "campaignCriterionOperation": { "remove": resource }
+    })];
+
+    let changes = json!({
+        "campaign_id": campaign,
+        "criterion_id": criterion,
+        "dimension": dimension,
+        "tier": tier,
+        "removed_criterion": resource,
+        "level": "CAMPAIGN",
+        "warning": "If this was a negative criterion, removing it re-opens the campaign to \
+                    that demographic tier.",
+    });
+
+    let plan = ChangePlan::new(
+        "remove_campaign_demographic_criterion".to_string(),
+        "campaign_criterion".to_string(),
+        format!("{}~{}", campaign, criterion),
+        cid,
+        changes,
+        true,
+        operations,
+    );
+
+    let preview = plan.to_preview();
+    store_plan(plan);
+    Ok(preview)
+}
+
+/// The (dimension, tier) a fixed demographic criterion ID names, or `None`
+/// for an ID that is not a demographic tier.
+fn demographic_tier_of(criterion_id: &str) -> Option<(&'static str, &'static str)> {
+    let id: u64 = criterion_id.parse().ok()?;
+    const INCOMES: [IncomeRange; 7] = [
+        IncomeRange::IncomeRange0_50,
+        IncomeRange::IncomeRange50_60,
+        IncomeRange::IncomeRange60_70,
+        IncomeRange::IncomeRange70_80,
+        IncomeRange::IncomeRange80_90,
+        IncomeRange::IncomeRange90Up,
+        IncomeRange::IncomeRangeUndetermined,
+    ];
+    const AGES: [AgeRange; 7] = [
+        AgeRange::AgeRange18_24,
+        AgeRange::AgeRange25_34,
+        AgeRange::AgeRange35_44,
+        AgeRange::AgeRange45_54,
+        AgeRange::AgeRange55_64,
+        AgeRange::AgeRange65Up,
+        AgeRange::AgeRangeUndetermined,
+    ];
+    const GENDERS: [Gender; 3] = [
+        Gender::GenderMale,
+        Gender::GenderFemale,
+        Gender::GenderUndetermined,
+    ];
+    const PARENTS: [ParentalStatus; 3] = [
+        ParentalStatus::Parent,
+        ParentalStatus::NotAParent,
+        ParentalStatus::Undetermined,
+    ];
+    INCOMES
+        .iter()
+        .find(|t| t.criterion_id() == id)
+        .map(|t| ("incomeRange", t.as_api_str()))
+        .or_else(|| {
+            AGES.iter()
+                .find(|t| t.criterion_id() == id)
+                .map(|t| ("ageRange", t.as_api_str()))
+        })
+        .or_else(|| {
+            GENDERS
+                .iter()
+                .find(|t| t.criterion_id() == id)
+                .map(|t| ("gender", t.as_api_str()))
+        })
+        .or_else(|| {
+            PARENTS
+                .iter()
+                .find(|t| t.criterion_id() == id)
+                .map(|t| ("parentalStatus", t.as_api_str()))
+        })
+}
+
+/// Read the demographic criteria set at campaign level.
+///
+/// The campaign-level counterpart of [`get_demographics`], which only reads
+/// ad groups: a Performance Max campaign's exclusions appear here and never
+/// there. Each row carries the campaign's channel type. A campaign with no
+/// rows does not appear: it serves to every tier.
+pub async fn get_campaign_demographics(
+    client: &GoogleAdsClient,
+    customer_id: &str,
+    campaign_id: Option<&str>,
+) -> Result<String> {
+    let query = campaign_demographics_query(campaign_id)?;
+    let rows = client.search(customer_id, &query).await?;
+
+    let result = json!({
+        "demographic_criteria": rows,
+        "total_count": rows.len(),
+        "level": "CAMPAIGN",
+        "note": "Campaigns absent from this list have no campaign-level demographic criteria. \
+                 Ad group rows are read with get_demographics.",
+    });
+
+    serde_json::to_string_pretty(&result).map_err(Into::into)
+}
+
+/// The GAQL behind [`get_campaign_demographics`].
+pub fn campaign_demographics_query(campaign_id: Option<&str>) -> Result<String> {
+    let mut query = String::from(
+        "SELECT \
+            campaign.id, \
+            campaign.name, \
+            campaign.advertising_channel_type, \
+            campaign_criterion.criterion_id, \
+            campaign_criterion.type, \
+            campaign_criterion.negative, \
+            campaign_criterion.status, \
+            campaign_criterion.income_range.type, \
+            campaign_criterion.age_range.type, \
+            campaign_criterion.gender.type, \
+            campaign_criterion.parental_status.type \
+        FROM campaign_criterion \
+        WHERE campaign_criterion.type IN \
+            ('INCOME_RANGE', 'AGE_RANGE', 'GENDER', 'PARENTAL_STATUS') \
+            AND campaign_criterion.status != 'REMOVED'",
+    );
+    if let Some(id) = campaign_id {
+        let cid = validate_numeric_id("campaign_id", id)?;
+        query.push_str(&format!(" AND campaign.id = {}", cid));
+    }
+    query.push_str(" ORDER BY campaign.name");
+    Ok(query)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -855,5 +1203,145 @@ mod tests {
         let mut blocked = Config::default();
         blocked.safety.blocked_operations = vec!["add_demographic_bid_modifier".to_string()];
         assert!(add_demographic_bid_modifier(&blocked, "1", "222", None, age, None, 0.9).is_err());
+    }
+
+    // ── Campaign level ───────────────────────────────────────────────────
+
+    #[test]
+    fn campaign_exclusion_writes_one_negative_campaign_criterion_per_tier() {
+        let config = Config::default();
+        let preview = exclude_campaign_demographics(
+            &config,
+            "123-456-7890",
+            &["111".to_string(), "222".to_string(), "111".to_string()],
+            &[IncomeRange::IncomeRange0_50],
+            &[AgeRange::AgeRange18_24],
+            &[Gender::GenderMale],
+            &[ParentalStatus::NotAParent],
+        )
+        .expect("ok");
+
+        assert_eq!(preview["operation"], "exclude_campaign_demographics");
+        assert_eq!(preview["requires_double_confirm"], false);
+        assert_eq!(preview["changes"]["campaign_count"], 2);
+        assert_eq!(preview["changes"]["total_criteria"], 8);
+        assert_eq!(
+            preview["changes"]["criteria"][1]["criterion"],
+            "customers/1234567890/campaignCriteria/111~503001"
+        );
+
+        let ops = operations_of(&preview);
+        assert_eq!(ops.len(), 8, "2 campaigns × 4 tiers");
+        let creates: Vec<_> = ops
+            .iter()
+            .map(|op| &op["campaignCriterionOperation"]["create"])
+            .collect();
+        assert!(creates.iter().all(|c| c["negative"] == true));
+        assert_eq!(creates[0]["campaign"], "customers/1234567890/campaigns/111");
+        assert_eq!(creates[0]["incomeRange"]["type"], "INCOME_RANGE_0_50");
+        assert_eq!(creates[1]["ageRange"]["type"], "AGE_RANGE_18_24");
+        assert_eq!(creates[2]["gender"]["type"], "MALE");
+        assert_eq!(creates[3]["parentalStatus"]["type"], "NOT_A_PARENT");
+        assert_eq!(creates[4]["campaign"], "customers/1234567890/campaigns/222");
+        // Created by type: no criterion ID and no ad group is ever sent.
+        assert!(creates
+            .iter()
+            .all(|c| c.get("criterionId").is_none() && c.get("adGroup").is_none()));
+    }
+
+    #[test]
+    fn campaign_exclusion_refusals() {
+        let config = Config::default();
+        let one = ["111".to_string()];
+        let call = |campaigns: &[String], ages: &[AgeRange], genders: &[Gender]| {
+            exclude_campaign_demographics(&config, "1", campaigns, &[], ages, genders, &[])
+        };
+        assert!(call(&[], &[AgeRange::AgeRange18_24], &[]).is_err());
+        assert!(call(&one, &[], &[]).is_err(), "nothing to exclude");
+        assert!(call(&["11a".to_string()], &[AgeRange::AgeRange18_24], &[]).is_err());
+        assert!(call(
+            &one,
+            &[],
+            &[
+                Gender::GenderMale,
+                Gender::GenderFemale,
+                Gender::GenderUndetermined
+            ]
+        )
+        .is_err());
+        let every_parent = [
+            ParentalStatus::Parent,
+            ParentalStatus::NotAParent,
+            ParentalStatus::Undetermined,
+        ];
+        assert!(
+            exclude_campaign_demographics(&config, "1", &one, &[], &[], &[], &every_parent)
+                .is_err()
+        );
+
+        let mut blocked = Config::default();
+        blocked.safety.blocked_operations = vec!["exclude_campaign_demographics".to_string()];
+        assert!(exclude_campaign_demographics(
+            &blocked,
+            "1",
+            &one,
+            &[],
+            &[AgeRange::AgeRange18_24],
+            &[],
+            &[]
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn campaign_removal_names_the_campaign_criterion_and_needs_double_confirm() {
+        let config = Config::default();
+        let preview =
+            remove_campaign_demographic_criterion(&config, "123-456-7890", "111", "503006")
+                .expect("ok");
+        assert_eq!(preview["requires_double_confirm"], true);
+        assert_eq!(preview["changes"]["dimension"], "ageRange");
+        assert_eq!(preview["changes"]["tier"], "AGE_RANGE_65_UP");
+        let ops = operations_of(&preview);
+        assert_eq!(
+            ops[0]["campaignCriterionOperation"]["remove"],
+            "customers/1234567890/campaignCriteria/111~503006"
+        );
+    }
+
+    #[test]
+    fn campaign_removal_refuses_a_criterion_that_is_not_a_demographic_tier() {
+        let config = Config::default();
+        // A geo target constant (Australia) and an arbitrary keyword criterion.
+        for id in ["2036", "123456789", "0", "x"] {
+            assert!(
+                remove_campaign_demographic_criterion(&config, "1", "111", id).is_err(),
+                "{id} must be refused"
+            );
+        }
+        for id in ["10", "11", "20", "300", "301", "302", "503999", "510000"] {
+            let preview =
+                remove_campaign_demographic_criterion(&config, "1", "111", id).expect("ok");
+            operations_of(&preview);
+        }
+    }
+
+    #[test]
+    fn campaign_read_query_covers_every_dimension_and_scopes_to_a_campaign() {
+        let all = campaign_demographics_query(None).unwrap();
+        assert!(all.contains("FROM campaign_criterion"));
+        for needle in [
+            "'PARENTAL_STATUS'",
+            "campaign_criterion.gender.type",
+            "campaign.advertising_channel_type",
+            "status != 'REMOVED'",
+        ] {
+            assert!(all.contains(needle), "{needle}");
+        }
+        assert!(!all.contains("campaign.id ="));
+        assert!(campaign_demographics_query(Some("111"))
+            .unwrap()
+            .contains("AND campaign.id = 111"));
+        assert!(campaign_demographics_query(Some("1 OR 1=1")).is_err());
     }
 }

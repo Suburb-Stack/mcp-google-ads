@@ -8,6 +8,6 @@ pub mod next_action_hint;
 
 pub use ad_rotation_mode::AdRotationMode;
 pub use ad_status::AdStatus;
-pub use demographic::{AgeRange, Gender, IncomeRange};
+pub use demographic::{AgeRange, Gender, IncomeRange, ParentalStatus};
 pub use geo_target_type::GeoTargetType;
 pub use next_action_hint::NextActionHint;

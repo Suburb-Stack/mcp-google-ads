@@ -201,6 +201,48 @@ impl std::fmt::Display for Gender {
     }
 }
 
+/// Parental status, as used by `CampaignCriterion.parental_status` and
+/// `AdGroupCriterion.parental_status`.
+///
+/// Like [`Gender`], the JSON surface is prefixed (`PARENTAL_STATUS_PARENT`)
+/// and the API wire value is not (`PARENT`).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, JsonSchema)]
+pub enum ParentalStatus {
+    #[serde(rename = "PARENTAL_STATUS_PARENT")]
+    Parent,
+    #[serde(rename = "PARENTAL_STATUS_NOT_A_PARENT")]
+    NotAParent,
+    /// "Unknown" — parental status could not be determined for the user.
+    #[serde(rename = "PARENTAL_STATUS_UNDETERMINED")]
+    Undetermined,
+}
+
+impl ParentalStatus {
+    /// String matching the Google Ads REST API enum value.
+    pub fn as_api_str(&self) -> &'static str {
+        match self {
+            ParentalStatus::Parent => "PARENT",
+            ParentalStatus::NotAParent => "NOT_A_PARENT",
+            ParentalStatus::Undetermined => "UNDETERMINED",
+        }
+    }
+
+    /// The fixed criterion ID Google assigns to this status.
+    pub fn criterion_id(&self) -> u64 {
+        match self {
+            ParentalStatus::Parent => 300,
+            ParentalStatus::NotAParent => 301,
+            ParentalStatus::Undetermined => 302,
+        }
+    }
+}
+
+impl std::fmt::Display for ParentalStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_api_str())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,5 +445,36 @@ mod tests {
         assert!(serde_json::from_str::<IncomeRange>("\"INCOME_RANGE_TOP_1\"").is_err());
         assert!(serde_json::from_str::<AgeRange>("\"AGE_RANGE_13_17\"").is_err());
         assert!(serde_json::from_str::<Gender>("\"MALE\"").is_err());
+    }
+
+    #[test]
+    fn parental_status_surface_wire_and_ids() {
+        for (status, surface, wire, id) in [
+            (
+                ParentalStatus::Parent,
+                "PARENTAL_STATUS_PARENT",
+                "PARENT",
+                300,
+            ),
+            (
+                ParentalStatus::NotAParent,
+                "PARENTAL_STATUS_NOT_A_PARENT",
+                "NOT_A_PARENT",
+                301,
+            ),
+            (
+                ParentalStatus::Undetermined,
+                "PARENTAL_STATUS_UNDETERMINED",
+                "UNDETERMINED",
+                302,
+            ),
+        ] {
+            assert_eq!(
+                serde_json::to_string(&status).unwrap(),
+                format!("\"{surface}\"")
+            );
+            assert_eq!(status.as_api_str(), wire);
+            assert_eq!(status.criterion_id(), id);
+        }
     }
 }

@@ -160,7 +160,7 @@ All configuration is via environment variables. No config files.
 
 ## Tools
 
-### Read (21 tools)
+### Read (22 tools)
 
 | Tool | Description |
 |------|-------------|
@@ -179,6 +179,7 @@ All configuration is via environment variables. No config files.
 | `get_geo_performance` | Performance breakdown by location |
 | `get_matched_locations` | Matched locations for a campaign at suburb/postcode level, with names, metrics and whether each is targeted, excluded or not a target |
 | `get_ad_schedule_performance` | When a campaign's ads showed: metrics for every hour of every day of the week, with totals by day and by hour, beside the campaign's current ad schedule and its bid adjustments |
+| `get_campaign_demographics` | Demographic criteria (age, gender, income, parental status) set at campaign level, with each campaign's channel type; where a Performance Max campaign's exclusions appear |
 | `list_recommendations` | Active Google Ads recommendations |
 | `list_extensions` | List campaign extensions (sitelinks, callouts, snippets) |
 | `discover_keywords` | Keyword ideas from seed keywords (Keyword Planner) |
@@ -186,7 +187,7 @@ All configuration is via environment variables. No config files.
 | `get_policy_issues` | Disapproved or limited ads and policy violations |
 | `get_conversion_actions` | Conversion actions configured in the account |
 
-### Write (46 tools)
+### Write (48 tools)
 
 All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` to execute.
 
@@ -201,6 +202,8 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | `set_location_bid_modifier` | Set the bid adjustment on a location a campaign already targets |
 | `add_demographic_bid_modifier` | Give an age, gender or income tier its own row in an ad group with a bid adjustment |
 | `set_demographic_bid_modifier` | Set the bid adjustment on an age, gender or income tier of an ad group |
+| `exclude_campaign_demographics` | Exclude age, gender, income or parental status tiers from campaigns at campaign level (the way to narrow a Performance Max campaign, which has no ad groups) |
+| `remove_campaign_demographic_criterion` | Remove a campaign-level demographic criterion; the reverse of the one above (destructive) |
 | `set_campaign_geo_target_type` | Set a campaign's geo target type (`PRESENCE` vs `PRESENCE_OR_INTEREST`) for positive and/or negative targeting |
 | `draft_responsive_search_ad` | Create RSA (3-15 headlines, 2-4 descriptions). Defaults to PAUSED; pass `status: "ENABLED"` to opt out. |
 | `update_responsive_search_ad` | Edit an existing RSA in place — headlines, descriptions, final URL, display paths. Only the fields provided are written; preserves the ad's ID and asset performance history, unlike remove + re-create. |

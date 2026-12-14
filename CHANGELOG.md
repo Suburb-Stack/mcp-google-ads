@@ -5,6 +5,34 @@ All notable changes to `mcp-google-ads` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0-suburbstack.8] - 2026-12-14
+
+### Added
+
+- `exclude_campaign_demographics`: excludes demographic tiers from one or more
+  campaigns at campaign level, one negative `campaign_criterion` per campaign
+  and tier. It takes age brackets, genders, household income bands and
+  parental statuses. This is how a campaign with no ad groups is narrowed:
+  Performance Max takes age bracket and gender exclusions here. Which tiers a
+  campaign type accepts is Google's decision and is not checked first; a tier
+  it does not take is rejected when the plan is applied and nothing in that
+  plan is written. Excluding every tier of a dimension is refused. The preview
+  lists the criterion each row will be.
+- `remove_campaign_demographic_criterion`: the reverse. It accepts only the
+  fixed criterion id of a demographic tier, so it cannot remove a campaign's
+  keywords, locations or ad schedule. Needs double confirmation, like the ad
+  group tool.
+- `get_campaign_demographics`: reads the demographic criteria set at campaign
+  level, with each campaign's channel type. `get_demographics` reads ad groups
+  only and never shows a Performance Max campaign's exclusions.
+- `ParentalStatus` (`PARENTAL_STATUS_PARENT`, `PARENTAL_STATUS_NOT_A_PARENT`,
+  `PARENTAL_STATUS_UNDETERMINED`) for the tools above.
+
+Google Ads has no account-level demographic criterion, so an account-wide
+exclusion is `exclude_campaign_demographics` with every campaign's id. There
+is no demographic bid adjustment at campaign level. The ad group tools
+(`exclude_demographics` and the two bid modifier tools) are unchanged.
+
 ## [0.13.0-suburbstack.7] - 2026-12-11
 
 ### Added

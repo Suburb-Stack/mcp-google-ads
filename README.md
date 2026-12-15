@@ -89,7 +89,7 @@ An MCP server that gives Claude full read + write access to Google Ads accounts 
 
 ## Features
 
-- **68 tools** - Campaign management, RSA ads, keywords, extensions, PMax, audiences, bidding, scheduling, keyword planner, conversions, geo targeting, policy
+- **71 tools** - Campaign management, RSA ads, keywords, extensions, PMax, audiences, bidding, scheduling, keyword planner, conversions, geo targeting, policy
 - **Two-step safety** - All mutations return a preview; nothing executes until you confirm
 - **Budget guardrails** - Configurable daily budget cap, bid increase limits, broad+manual CPC blocker
 - **Audit logging** - Every mutation logged to a local JSON file with timestamp and dry-run status
@@ -181,13 +181,13 @@ All configuration is via environment variables. No config files.
 | `get_ad_schedule_performance` | When a campaign's ads showed: metrics for every hour of every day of the week, with totals by day and by hour, beside the campaign's current ad schedule and its bid adjustments |
 | `get_campaign_demographics` | Demographic criteria (age, gender, income, parental status) set at campaign level, with each campaign's channel type; where a Performance Max campaign's exclusions appear |
 | `list_recommendations` | Active Google Ads recommendations |
-| `list_extensions` | List campaign extensions (sitelinks, callouts, snippets) |
+| `list_extensions` | List campaign extensions (sitelinks, callouts, snippets, call assets) |
 | `discover_keywords` | Keyword ideas from seed keywords (Keyword Planner) |
 | `get_keyword_forecasts` | Historical keyword metrics for forecasting |
 | `get_policy_issues` | Disapproved or limited ads and policy violations |
 | `get_conversion_actions` | Conversion actions configured in the account |
 
-### Write (49 tools)
+### Write (52 tools)
 
 All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` to execute.
 
@@ -224,7 +224,10 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | `create_callouts` | Callout extensions |
 | `create_structured_snippets` | Structured snippet extensions |
 | `remove_extension` | Remove a campaign extension (destructive) |
-| `create_pmax_campaign` | Performance Max campaign with text assets, images and logo (by asset ID) and Brand Guidelines; locations by geo target ID or radius, exclusions, presence option |
+| `create_pmax_campaign` | Performance Max campaign with text assets, images and logo (by asset ID), optional YouTube videos and Brand Guidelines; Final URL expansion, text customisation and video enhancements can be turned off; locations by geo target ID or radius, exclusions, presence option |
+| `update_pmax_campaign_settings` | Change a Performance Max campaign's settings: Final URL expansion, text customisation, video enhancements, URL exclusions, final URL suffix, tracking template, and the networks it serves on (Google Search, Search partners, Display Network, YouTube) |
+| `create_call_asset` | Create a call asset (phone number) and link it to a campaign; how a Performance Max campaign gets one |
+| `update_call_asset` | Change a call asset's phone number, country code or call conversion settings in place |
 | `create_asset_group` | Add an asset group to an existing Performance Max campaign, with its text assets and images (by asset ID) and, optionally, videos, call to action, display paths, search themes and audiences; follows the campaign's Brand Guidelines |
 | `update_asset_group` | Edit a Performance Max asset group: name, final URLs, display paths, new text and videos, assets linked and taken off, in one request |
 | `add_audience_targeting` | Target audiences (TARGETING/OBSERVATION) |

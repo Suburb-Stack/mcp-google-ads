@@ -1,7 +1,7 @@
 use crate::client::GoogleAdsClient;
 use crate::error::Result;
 
-/// List campaign-level extensions (sitelinks, callouts, structured snippets).
+/// List campaign-level extensions (sitelinks, callouts, structured snippets, call assets).
 pub async fn list_extensions(client: &GoogleAdsClient, customer_id: &str) -> Result<String> {
     let query = "\
         SELECT \
@@ -14,7 +14,10 @@ pub async fn list_extensions(client: &GoogleAdsClient, customer_id: &str) -> Res
             asset.sitelink_asset.description1, \
             asset.sitelink_asset.description2, \
             asset.callout_asset.callout_text, \
-            asset.structured_snippet_asset.header \
+            asset.structured_snippet_asset.header, \
+            asset.call_asset.country_code, \
+            asset.call_asset.phone_number, \
+            asset.call_asset.call_conversion_reporting_state \
         FROM campaign_asset \
         WHERE campaign_asset.status != 'REMOVED' \
         LIMIT 500";

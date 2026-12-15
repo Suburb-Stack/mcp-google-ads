@@ -824,8 +824,109 @@ pub struct CreatePmaxCampaignToolParams {
     /// supported for exclusions in most campaign types, so leave this out or
     /// pass PRESENCE.
     pub negative_geo_target_type: Option<models::GeoTargetType>,
+    /// Up to 15 YouTube videos for the asset group, each a video ID or its
+    /// URL (at least 10 seconds long; horizontal, square or vertical).
+    /// Optional and recommended: without a video Google may generate one from
+    /// the images.
+    pub youtube_video_ids: Option<Vec<String>>,
+    /// Video enhancements: Google makes vertical and shorter versions of the
+    /// campaign's videos. On by default at Google; `false` turns it off.
+    pub video_enhancements: Option<bool>,
+    /// Final URL expansion: Google may send people to pages of the site other
+    /// than the final URLs. On by default at Google; `false` turns it off.
+    pub final_url_expansion: Option<bool>,
+    /// Text customisation: Google writes extra headlines and descriptions.
+    /// On by default at Google. `false` needs `final_url_expansion` false too.
+    pub text_asset_automation: Option<bool>,
     /// If true, campaign starts PAUSED (default true).
     pub start_paused: Option<bool>,
+}
+
+/// Parameters for changing the settings of an existing Performance Max campaign.
+/// Only the fields passed are changed.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdatePmaxCampaignSettingsToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// ID of the Performance Max campaign.
+    pub campaign_id: String,
+    /// Final URL expansion: `false` keeps traffic on the asset groups' final
+    /// URLs, `true` lets Google send people to other pages of the site.
+    pub final_url_expansion: Option<bool>,
+    /// Text customisation (automatically created headlines and descriptions).
+    /// `false` needs Final URL expansion off as well.
+    pub text_asset_automation: Option<bool>,
+    /// Video enhancements: `false` stops Google making vertical and shorter
+    /// versions of the campaign's videos.
+    pub video_enhancements: Option<bool>,
+    /// Serve with google.com search results (`network_settings.target_google_search`).
+    pub google_search: Option<bool>,
+    /// Serve on the Google Search Partners Network
+    /// (`network_settings.target_search_network`). Needs google_search on.
+    pub search_partners: Option<bool>,
+    /// Serve on the Google Display Network
+    /// (`network_settings.target_content_network`).
+    pub display_network: Option<bool>,
+    /// Serve on YouTube (`network_settings.target_youtube`).
+    pub youtube: Option<bool>,
+    /// Final URL suffix: query parameters added to every landing page URL,
+    /// without the leading '?', e.g. "utm_source=google&utm_medium=pmax". An
+    /// empty string clears it.
+    pub final_url_suffix: Option<String>,
+    /// Tracking template, e.g. "{lpurl}?src=google". An empty string clears it.
+    pub tracking_url_template: Option<String>,
+    /// URL exclusions to add: pages Final URL expansion must not send people
+    /// to, each a full URL matched exactly.
+    pub exclude_urls: Option<Vec<String>>,
+    /// URL exclusions to add by rule: any page whose URL contains the text,
+    /// e.g. "/blog/".
+    pub exclude_urls_containing: Option<Vec<String>>,
+    /// URL exclusions to take off, by criterion ID. An exclusion cannot be
+    /// edited: remove it and add another.
+    pub remove_url_exclusion_ids: Option<Vec<String>>,
+}
+
+/// Parameters for creating a call asset on a campaign.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateCallAssetToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// ID of the campaign the call asset is linked to.
+    pub campaign_id: String,
+    /// Two-letter country code of the phone number, e.g. "AU".
+    pub country_code: String,
+    /// The phone number as dialled, e.g. "(03) 9123 4567".
+    pub phone_number: String,
+    /// How calls count as conversions: USE_ACCOUNT_LEVEL_CALL_CONVERSION_ACTION,
+    /// USE_RESOURCE_LEVEL_CALL_CONVERSION_ACTION or DISABLED. Left out,
+    /// Google's default applies.
+    pub call_conversion_reporting_state: Option<String>,
+    /// ID of the conversion action calls from this asset count towards
+    /// (get_conversion_actions). Sets the reporting state to
+    /// USE_RESOURCE_LEVEL_CALL_CONVERSION_ACTION.
+    pub call_conversion_action_id: Option<String>,
+}
+
+/// Parameters for changing an existing call asset. Only the fields passed
+/// are changed.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateCallAssetToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// ID of the call asset (list_extensions shows it, field type CALL).
+    pub asset_id: String,
+    /// New two-letter country code of the phone number.
+    pub country_code: Option<String>,
+    /// New phone number.
+    pub phone_number: Option<String>,
+    /// USE_ACCOUNT_LEVEL_CALL_CONVERSION_ACTION,
+    /// USE_RESOURCE_LEVEL_CALL_CONVERSION_ACTION or DISABLED.
+    pub call_conversion_reporting_state: Option<String>,
+    /// ID of the conversion action calls from this asset count towards.
+    pub call_conversion_action_id: Option<String>,
 }
 
 /// Parameters for adding an asset group to an existing Performance Max campaign.
@@ -1339,7 +1440,7 @@ impl GoogleAdsMcp {
     // ── Extensions (read) ──────────────────────────────────────────────
 
     #[tool(
-        description = "List campaign-level extensions (sitelinks, callouts, structured snippets). Returns up to 500 non-removed extensions."
+        description = "List campaign-level extensions (sitelinks, callouts, structured snippets, call assets). Returns up to 500 non-removed extensions."
     )]
     async fn list_extensions(&self, Parameters(params): Parameters<CustomerIdParams>) -> String {
         let cid = self.resolve_customer_id(params.customer_id.as_deref());
@@ -2429,8 +2530,120 @@ impl GoogleAdsMcp {
                 landscape_logo_asset_ids: params.landscape_logo_asset_ids.unwrap_or_default(),
             },
             brand_guidelines_enabled: params.brand_guidelines_enabled,
+            youtube_video_ids: params.youtube_video_ids.unwrap_or_default(),
+            automation: tools::pmax_settings::PmaxAutomation {
+                final_url_expansion: params.final_url_expansion,
+                text_asset_automation: params.text_asset_automation,
+                video_enhancements: params.video_enhancements,
+            },
             start_paused,
         }) {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Change the campaign-level settings of an existing Performance Max campaign; only what is passed changes. Final URL: final_url_expansion (false keeps traffic on the asset groups' final URLs) and text_asset_automation (automatically created text; turning it off needs Final URL expansion off too), plus the URL options final_url_suffix and tracking_url_template (empty string clears). URL exclusions keep Final URL expansion off chosen pages: exclude_urls (exact URLs) and exclude_urls_containing (text in the URL) add them, remove_url_exclusion_ids takes them off; list them with run_gaql: SELECT campaign_criterion.criterion_id, campaign_criterion.webpage.criterion_name, campaign_criterion.webpage.conditions FROM campaign_criterion WHERE campaign.id = <id> AND campaign_criterion.type = 'WEBPAGE' AND campaign_criterion.negative = TRUE. Video: video_enhancements=false stops Google making vertical and shorter versions of the campaign's videos; add the videos themselves with update_asset_group (add_youtube_video_ids). Channels: google_search, search_partners, display_network and youtube set the campaign's network settings; search_partners needs google_search on. Google's v25 reference does not say which network settings a Performance Max campaign accepts, so Google decides on apply and nothing is written if it refuses. The tool reads the campaign first and refuses one that is not Performance Max. Read the current values with run_gaql: SELECT campaign.asset_automation_settings, campaign.network_settings.target_google_search, campaign.network_settings.target_search_network, campaign.network_settings.target_content_network, campaign.network_settings.target_youtube, campaign.final_url_suffix, campaign.tracking_url_template FROM campaign WHERE campaign.id = <id>. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn update_pmax_campaign_settings(
+        &self,
+        Parameters(params): Parameters<UpdatePmaxCampaignSettingsToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+        let client = match GoogleAdsClient::new(&config) {
+            Ok(c) => c,
+            Err(e) => return e.to_json().to_string(),
+        };
+
+        match tools::pmax_settings::update_pmax_campaign_settings(
+            &tools::pmax_settings::UpdatePmaxCampaignSettingsParams {
+                config: &config,
+                customer_id: &cid,
+                campaign_id: &params.campaign_id,
+                automation: tools::pmax_settings::PmaxAutomation {
+                    final_url_expansion: params.final_url_expansion,
+                    text_asset_automation: params.text_asset_automation,
+                    video_enhancements: params.video_enhancements,
+                },
+                networks: tools::pmax_settings::PmaxNetworks {
+                    google_search: params.google_search,
+                    search_partners: params.search_partners,
+                    display_network: params.display_network,
+                    youtube: params.youtube,
+                },
+                final_url_suffix: params.final_url_suffix.as_deref(),
+                tracking_url_template: params.tracking_url_template.as_deref(),
+                exclude_urls: params.exclude_urls.unwrap_or_default(),
+                exclude_urls_containing: params.exclude_urls_containing.unwrap_or_default(),
+                remove_url_exclusion_ids: params.remove_url_exclusion_ids.unwrap_or_default(),
+            },
+            &client,
+        )
+        .await
+        {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Create a call asset (a phone number shown with the ads) and link it to a campaign. This is how a Performance Max campaign gets a call asset: it is linked to the campaign, not to an asset group. Works the same for a Search campaign. Takes the two-letter country_code and the phone_number; optionally how calls count as conversions (call_conversion_reporting_state, call_conversion_action_id). See what a campaign has with list_extensions (field type CALL); change the number with update_call_asset; take it off with remove_extension (field_type CALL). Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn create_call_asset(
+        &self,
+        Parameters(params): Parameters<CreateCallAssetToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+
+        match tools::pmax_settings::create_call_asset(
+            &config,
+            &cid,
+            &params.campaign_id,
+            &tools::pmax_settings::CallAssetFields {
+                country_code: Some(&params.country_code),
+                phone_number: Some(&params.phone_number),
+                call_conversion_reporting_state: params.call_conversion_reporting_state.as_deref(),
+                call_conversion_action_id: params.call_conversion_action_id.as_deref(),
+            },
+        ) {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Change an existing call asset in place: its phone_number, country_code, or how its calls count as conversions (call_conversion_reporting_state, call_conversion_action_id). Only what is passed changes. The asset keeps its ID and links, so every campaign that uses it shows the new number. Find the asset ID with list_extensions (field type CALL). Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn update_call_asset(
+        &self,
+        Parameters(params): Parameters<UpdateCallAssetToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+
+        match tools::pmax_settings::update_call_asset(
+            &config,
+            &cid,
+            &params.asset_id,
+            &tools::pmax_settings::CallAssetFields {
+                country_code: params.country_code.as_deref(),
+                phone_number: params.phone_number.as_deref(),
+                call_conversion_reporting_state: params.call_conversion_reporting_state.as_deref(),
+                call_conversion_action_id: params.call_conversion_action_id.as_deref(),
+            },
+        ) {
             Ok(preview) => preview.to_string(),
             Err(e) => e.to_json().to_string(),
         }

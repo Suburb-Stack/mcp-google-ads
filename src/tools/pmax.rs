@@ -11,6 +11,7 @@ use crate::safety::preview::{store_plan, ChangePlan};
 use crate::tools::assets::VALID_ASSET_GROUP_FIELD_TYPES;
 use crate::tools::audiences::{signal_operations, validate_search_themes};
 use crate::tools::geo::CampaignLocations;
+use crate::tools::pmax_settings::PmaxAutomation;
 
 /// Convert a dollar amount to micros (Google Ads uses micros: $1 = 1_000_000).
 fn dollars_to_micros(dollars: f64) -> i64 {
@@ -36,6 +37,12 @@ pub struct CreatePmaxCampaignParams<'a> {
     pub images: PmaxImageAssets,
     /// Brand Guidelines. `None` is Google's own default for a new campaign: on.
     pub brand_guidelines_enabled: Option<bool>,
+    /// YouTube videos for the asset group, by video ID or URL. Up to 15,
+    /// optional: without one Google may make videos from the other assets.
+    pub youtube_video_ids: Vec<String>,
+    /// Final URL expansion, text customisation and video enhancements. What
+    /// is `None` stays at Google's default for Performance Max: on.
+    pub automation: PmaxAutomation,
     pub start_paused: bool,
 }
 
@@ -246,6 +253,9 @@ pub fn create_pmax_campaign(params: &CreatePmaxCampaignParams) -> Result<serde_j
         )));
     }
 
+    let youtube_videos = parse_youtube_video_ids(&params.youtube_video_ids, "youtube_video_ids")?;
+    let asset_automation_settings = params.automation.merged_settings(&[])?;
+
     let cid = crate::client::GoogleAdsClient::normalize_customer_id(params.customer_id);
     let mut operations: Vec<serde_json::Value> = Vec::new();
 
@@ -290,6 +300,10 @@ pub fn create_pmax_campaign(params: &CreatePmaxCampaignParams) -> Result<serde_j
     });
 
     params.locations.apply_geo_target_type(&mut campaign_create);
+    // Only the switches that were passed: the rest stay at Google's defaults.
+    if !asset_automation_settings.is_empty() {
+        campaign_create["assetAutomationSettings"] = json!(asset_automation_settings);
+    }
 
     // Apply bidding strategy
     match params.bidding_strategy {
@@ -390,6 +404,13 @@ pub fn create_pmax_campaign(params: &CreatePmaxCampaignParams) -> Result<serde_j
         temp_asset_id -= 1;
     }
 
+    for video_id in &youtube_videos {
+        let asset_resource = asset_resource_for(&temp_asset_id.to_string());
+        operations.push(youtube_asset_create(&asset_resource, video_id));
+        asset_group_links.push(asset_group_link(&asset_resource, "YOUTUBE_VIDEO"));
+        temp_asset_id -= 1;
+    }
+
     // 6. Images already in the account. Logos are brand assets too.
     for (ids, field_type) in [
         (&marketing_images, "MARKETING_IMAGE"),
@@ -455,6 +476,12 @@ pub fn create_pmax_campaign(params: &CreatePmaxCampaignParams) -> Result<serde_j
         "portrait_marketing_image_assets": portrait_images,
         "logo_assets": logos,
         "landscape_logo_assets": landscape_logos,
+        "youtube_video_ids": youtube_videos,
+        "asset_automation_settings": if asset_automation_settings.is_empty() {
+            json!("Google's defaults: Final URL expansion, text customisation and video enhancements on")
+        } else {
+            json!(asset_automation_settings)
+        },
         "note": if brand_guidelines {
             "Brand Guidelines on: the business name and logos are linked to the campaign. Google checks each image's aspect ratio when it is linked, on apply."
         } else {
@@ -588,7 +615,7 @@ fn validate_asset_group_name(name: &str) -> Result<()> {
 }
 
 /// A numeric ID that becomes part of a resource name.
-fn parse_numeric_id(id: &str, what: &str) -> Result<String> {
+pub(crate) fn parse_numeric_id(id: &str, what: &str) -> Result<String> {
     let id = id.trim();
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
         return Err(McpGoogleAdsError::Validation(format!(
@@ -642,7 +669,7 @@ pub struct PmaxCampaignFacts {
 }
 
 /// A numeric campaign ID, from "123" or "customers/1/campaigns/123".
-fn parse_campaign_id(campaign_id: &str) -> Result<String> {
+pub(crate) fn parse_campaign_id(campaign_id: &str) -> Result<String> {
     let trimmed = campaign_id.trim();
     let id = trimmed.rsplit("/campaigns/").next().unwrap_or(trimmed);
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
@@ -1311,6 +1338,8 @@ mod tests {
             locations: CampaignLocations::default(),
             images: test_images(),
             brand_guidelines_enabled: None,
+            youtube_video_ids: vec![],
+            automation: PmaxAutomation::default(),
             start_paused: true,
         }
     }
@@ -1444,6 +1473,67 @@ mod tests {
         // 6 text links and 2 images on the group; name and logo on the campaign.
         assert_eq!(group_links.len(), 8);
         assert_eq!(campaign_links.len(), 2);
+    }
+
+    #[test]
+    fn test_create_pmax_video_and_automation_settings() {
+        let config = Config::default();
+
+        // Nothing passed: no videos, and Google's own automation defaults.
+        let ops = ops_for(&default_params(&config));
+        let campaign = ops
+            .iter()
+            .find_map(|op| op.get("campaignOperation"))
+            .unwrap();
+        assert!(campaign["create"].get("assetAutomationSettings").is_none());
+        assert!(!links(&ops, "assetGroupAssetOperation")
+            .iter()
+            .any(|(_, field_type)| field_type == "YOUTUBE_VIDEO"));
+
+        let mut params = default_params(&config);
+        params.youtube_video_ids = vec!["https://youtu.be/dQw4w9WgXcQ".to_string()];
+        params.automation.video_enhancements = Some(false);
+        params.automation.final_url_expansion = Some(false);
+        let ops = ops_for(&params);
+        let campaign = ops
+            .iter()
+            .find_map(|op| op.get("campaignOperation"))
+            .unwrap();
+        assert_eq!(
+            campaign["create"]["assetAutomationSettings"],
+            json!([
+                {"assetAutomationType": "FINAL_URL_EXPANSION_TEXT_ASSET_AUTOMATION", "assetAutomationStatus": "OPTED_OUT"},
+                {"assetAutomationType": "GENERATE_ENHANCED_YOUTUBE_VIDEOS", "assetAutomationStatus": "OPTED_OUT"}
+            ])
+        );
+        let video = ops
+            .iter()
+            .find(|op| {
+                op["assetOperation"]["create"]
+                    .get("youtubeVideoAsset")
+                    .is_some()
+            })
+            .expect("video asset created");
+        assert_eq!(
+            video["assetOperation"]["create"]["youtubeVideoAsset"]["youtubeVideoId"],
+            "dQw4w9WgXcQ"
+        );
+        let video_resource = video["assetOperation"]["create"]["resourceName"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(links(&ops, "assetGroupAssetOperation")
+            .contains(&(video_resource, "YOUTUBE_VIDEO".to_string())));
+        // Every asset create still comes before the asset group and its links.
+        let last_create = *position(&ops, "assetOperation").last().unwrap();
+        assert!(last_create < position(&ops, "assetGroupOperation")[0]);
+
+        // Text customisation off needs Final URL expansion off too.
+        let mut params = default_params(&config);
+        params.automation.text_asset_automation = Some(false);
+        assert!(create_pmax_campaign(&params).is_err());
+        params.automation.final_url_expansion = Some(false);
+        assert!(create_pmax_campaign(&params).is_ok());
     }
 
     #[test]

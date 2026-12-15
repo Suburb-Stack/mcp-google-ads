@@ -20,6 +20,7 @@ pub mod keyword_planner;
 pub mod keywords;
 pub mod keywords_write;
 pub mod pmax;
+pub mod pmax_settings;
 pub mod policy;
 pub mod recommendations;
 pub mod reporting;

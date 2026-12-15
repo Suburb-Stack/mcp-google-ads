@@ -5,6 +5,49 @@ All notable changes to `mcp-google-ads` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0-suburbstack.10] - 2026-12-15
+
+### Added
+
+- `create_call_asset`: creates a call asset (country code and phone number,
+  optionally how its calls count as conversions) and links it to a campaign in
+  one request. A Performance Max campaign takes a call asset at campaign level
+  (`CampaignAsset`, field type `CALL`), not on an asset group; the tool serves
+  a Search campaign the same way. `remove_extension` with field type `CALL`
+  takes it off.
+- `update_call_asset`: changes a call asset in place, by asset ID: phone
+  number, country code, call conversion reporting state and conversion
+  action. Only what is passed is in the field mask. The asset keeps its ID and
+  links, so every campaign using it shows the change.
+- `update_pmax_campaign_settings`: changes the campaign-level settings of an
+  existing Performance Max campaign in one request, only what is passed.
+  - Final URL: `final_url_expansion` and `text_asset_automation`, sent as
+    `asset_automation_settings` (`FINAL_URL_EXPANSION_TEXT_ASSET_AUTOMATION`,
+    `TEXT_ASSET_AUTOMATION`; v25 has no `url_expansion_opt_out`), plus
+    `final_url_suffix` and `tracking_url_template`. Text customisation off
+    with Final URL expansion on is refused, as Google documents it cannot be.
+  - URL exclusions for Final URL expansion: `exclude_urls` (exact URL) and
+    `exclude_urls_containing` (text in the URL) each add a negative `WEBPAGE`
+    campaign criterion; `remove_url_exclusion_ids` takes them off by
+    criterion ID, and only IDs that are URL exclusions of that campaign are
+    accepted, so a location or schedule criterion cannot be removed this way.
+  - Video: `video_enhancements` (`GENERATE_ENHANCED_YOUTUBE_VIDEOS`).
+  - Channels: `google_search`, `search_partners`, `display_network` and
+    `youtube`, sent as `network_settings` with one mask path per field.
+    Search partners without Google Search is refused, as is turning every
+    network off. The v25 reference lists these fields but does not say which
+    a Performance Max campaign accepts; the preview says so, and Google
+    decides on apply.
+  The tool reads the campaign first: it refuses one that is not Performance
+  Max, and sends the campaign's whole asset automation list with the change
+  laid over it, so settings it was not asked about are kept.
+- `create_pmax_campaign` takes `youtube_video_ids` (a video ID or its URL, up
+  to 15), created and linked to the asset group in the create request, and
+  `video_enhancements`, `final_url_expansion` and `text_asset_automation`,
+  each left at Google's default (on) unless passed.
+- `list_extensions` returns a call asset's country code, phone number and
+  call conversion reporting state.
+
 ## [0.13.0-suburbstack.9] - 2026-12-15
 
 ### Added

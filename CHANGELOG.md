@@ -5,6 +5,18 @@ All notable changes to `mcp-google-ads` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0-suburbstack.11] - 2026-12-15
+
+### Fixed
+
+- `remove_extension` names `CALL` among its field types, in the tool's
+  description and its `field_type` parameter. `create_call_asset` sends the
+  caller there to take a call asset off a campaign, but the description
+  listed only `SITELINK`, `CALLOUT` and `STRUCTURED_SNIPPET`. The tool itself
+  already accepted `CALL`.
+- `confirm_and_apply` and `remove_extension` say in their descriptions that a
+  plan flagged `requires_double_confirm` needs `confirmed_twice=true`.
+
 ## [0.13.0-suburbstack.10] - 2026-12-15
 
 ### Added

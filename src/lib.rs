@@ -1225,7 +1225,7 @@ pub struct RemoveExtensionToolParams {
     pub campaign_id: String,
     /// The asset ID of the extension.
     pub asset_id: String,
-    /// Extension type: SITELINK, CALLOUT, or STRUCTURED_SNIPPET.
+    /// Extension type: SITELINK, CALLOUT, STRUCTURED_SNIPPET or CALL.
     pub field_type: String,
 }
 
@@ -2342,7 +2342,7 @@ impl GoogleAdsMcp {
     }
 
     #[tool(
-        description = "Draft REMOVING a campaign extension (IRREVERSIBLE). Specify campaign_id, asset_id, and field_type (SITELINK, CALLOUT, or STRUCTURED_SNIPPET)."
+        description = "Draft REMOVING a campaign extension (IRREVERSIBLE): takes the asset off the campaign; the asset itself stays in the account. Specify campaign_id, asset_id, and field_type (SITELINK, CALLOUT, STRUCTURED_SNIPPET or CALL; list_extensions shows each link's field type). Applying it needs confirm_and_apply with dry_run=false and confirmed_twice=true."
     )]
     async fn remove_extension(
         &self,
@@ -3333,7 +3333,7 @@ impl GoogleAdsMcp {
     // ── Confirm & Apply ─────────────────────────────────────────────────
 
     #[tool(
-        description = "Execute a previously previewed change. IMPORTANT: defaults to dry_run=true. Set dry_run=false to make real changes. If config.safety.require_dry_run is true, dry_run=false will be rejected unless bypass_require_dry_run=true is also set. If the mutate is rejected by Google ad policy, the error lists the offending text and policy; when those violations are exemptible (common for medical/health keywords), retry the same plan_id with exempt_policy_violations=true."
+        description = "Execute a previously previewed change. IMPORTANT: defaults to dry_run=true. Set dry_run=false to make real changes. A plan whose preview says requires_double_confirm (every removal) also needs confirmed_twice=true. If config.safety.require_dry_run is true, dry_run=false will be rejected unless bypass_require_dry_run=true is also set. If the mutate is rejected by Google ad policy, the error lists the offending text and policy; when those violations are exemptible (common for medical/health keywords), retry the same plan_id with exempt_policy_violations=true."
     )]
     async fn confirm_and_apply(
         &self,

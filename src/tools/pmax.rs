@@ -1998,6 +1998,12 @@ mod tests {
 
     #[test]
     fn test_asset_group_validation() {
+        // 129 characters, one over Google's limit.
+        const LONG_NAME: &str = concat!(
+            "0123456789012345678901234567890123456789012345678901234567890123",
+            "0123456789012345678901234567890123456789012345678901234567890123",
+            "0"
+        );
         let config = Config::default();
         let campaign = campaign_facts(true);
         let refused = |change: &dyn Fn(&mut CreateAssetGroupParams)| {
@@ -2006,8 +2012,7 @@ mod tests {
             draft_asset_group(&params, &campaign).is_err()
         };
         assert!(refused(&|p| p.asset_group_name = " "));
-        let long_name = "A".repeat(129);
-        assert!(refused(&|p| p.asset_group_name = &long_name));
+        assert!(refused(&|p| p.asset_group_name = LONG_NAME));
         assert!(refused(&|p| p.campaign_id = "Concrete PMax"));
         assert!(refused(&|p| p.campaign_id = ""));
         assert!(refused(&|p| p.final_urls = vec![]));

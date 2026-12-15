@@ -22,13 +22,13 @@ async fn unknown_error_code_is_explained_not_parroted() {
     let mock = wiremock::MockServer::start().await;
 
     Mock::given(method("POST"))
-        .and(path("/v25/customers/1234567890/recommendations:apply"))
+        .and(path("/v26/customers/1234567890/recommendations:apply"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "partialFailureError": {
                 "code": 3,
                 "message": "The error code is not in this version., at operations[0]",
                 "details": [{
-                    "@type": "type.googleapis.com/google.ads.googleads.v25.errors.GoogleAdsFailure",
+                    "@type": "type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure",
                     "errors": [{
                         "details": {},
                         "errorCode": { "requestError": "UNKNOWN" },
@@ -45,7 +45,7 @@ async fn unknown_error_code_is_explained_not_parroted() {
         .mount(&mock)
         .await;
 
-    std::env::set_var("GOOGLE_ADS_API_BASE_URL", format!("{}/v25", mock.uri()));
+    std::env::set_var("GOOGLE_ADS_API_BASE_URL", format!("{}/v26", mock.uri()));
 
     let log_file = PathBuf::from("/tmp/__test_audit_apply_rec_actionable__.log");
     let _ = std::fs::remove_file(&log_file);

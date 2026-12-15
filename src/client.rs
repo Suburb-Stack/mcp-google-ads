@@ -9,7 +9,7 @@ use crate::error::{McpGoogleAdsError, Result};
 /// Overridable at construction via [`GoogleAdsClient::with_base_url`] or via
 /// the `GOOGLE_ADS_API_BASE_URL` environment variable. The override is the
 /// hook used by integration tests to point the client at a `wiremock` server.
-pub const DEFAULT_BASE_URL: &str = "https://googleads.googleapis.com/v25";
+pub const DEFAULT_BASE_URL: &str = "https://googleads.googleapis.com/v26";
 
 /// Environment variable that, when set, overrides the API base URL.
 ///
@@ -18,7 +18,7 @@ pub const DEFAULT_BASE_URL: &str = "https://googleads.googleapis.com/v25";
 /// they don't need credentials files.
 pub const BASE_URL_ENV: &str = "GOOGLE_ADS_API_BASE_URL";
 
-/// Whitelist of top-level `MutateOperation` keys accepted by Google Ads v25.
+/// Whitelist of top-level `MutateOperation` keys accepted by Google Ads v26.
 ///
 /// `mutate_operations` payloads with any key not in this list are rejected
 /// client-side before any HTTP traffic — this is the guard that catches
@@ -32,7 +32,7 @@ pub const BASE_URL_ENV: &str = "GOOGLE_ADS_API_BASE_URL";
 /// name" for each on both v23 and v25. This server writes extensions through
 /// `assetOperation` / `campaignAssetOperation` instead.
 ///
-/// Source: Google Ads API v25 `MutateOperation.operation` oneof definition.
+/// Source: Google Ads API v26 `MutateOperation.operation` oneof definition.
 pub const VALID_MUTATE_OPERATION_KEYS: &[&str] = &[
     "adGroupAdLabelOperation",
     "adGroupAdOperation",
@@ -76,6 +76,7 @@ pub const VALID_MUTATE_OPERATION_KEYS: &[&str] = &[
     "conversionValueRuleSetOperation",
     "customConversionGoalOperation",
     "customerAssetOperation",
+    "customerBudgetNetworkSettingOperation",
     "customerConversionGoalOperation",
     "customerCustomizerOperation",
     "customerLabelOperation",
@@ -108,7 +109,7 @@ pub const VALID_MUTATE_OPERATION_KEYS: &[&str] = &[
 /// cannot even name back at us, so the payload is checked here rather than
 /// spent on a round trip.
 ///
-/// Source: Google Ads API v25 `ApplyRecommendationOperation.apply_parameters`
+/// Source: Google Ads API v26 `ApplyRecommendationOperation.apply_parameters`
 /// oneof. `AdAssetApplyParameters` is deliberately absent — it is the shared
 /// inner type of the three asset variants, not a variant itself.
 pub const APPLY_RECOMMENDATION_PARAMETER_KEYS: &[&str] = &[
@@ -123,6 +124,8 @@ pub const APPLY_RECOMMENDATION_PARAMETER_KEYS: &[&str] = &[
     "leadFormAsset",
     "lowerTargetRoas",
     "moveUnusedBudget",
+    "optimizeForNewCustomers",
+    "raiseBudgetPerformanceTooLow",
     "raiseTargetCpa",
     "raiseTargetCpaBidTooLow",
     "responsiveSearchAd",
@@ -441,7 +444,7 @@ impl GoogleAdsClient {
                     return Err(format!(
                         "Unknown MutateOperation key '{}' at index {}. Recommendation operations \
                          must use apply_recommendations / dismiss_recommendations — they are NOT \
-                         valid keys on googleAds:mutate in v25.",
+                         valid keys on googleAds:mutate in v26.",
                         key, idx
                     ));
                 }
@@ -733,7 +736,7 @@ mod tests {
     #[test]
     fn test_with_base_url() {
         let cfg = Config::default();
-        let client = GoogleAdsClient::with_base_url(&cfg, "http://localhost:9999/v25").unwrap();
-        assert_eq!(client.base_url(), "http://localhost:9999/v25");
+        let client = GoogleAdsClient::with_base_url(&cfg, "http://localhost:9999/v26").unwrap();
+        assert_eq!(client.base_url(), "http://localhost:9999/v26");
     }
 }

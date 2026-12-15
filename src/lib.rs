@@ -579,6 +579,49 @@ pub struct GetDemographicsToolParams {
     pub campaign_id: Option<String>,
 }
 
+/// Parameters for reading channel controls.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GetChannelControlsToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// Optional campaign ID to scope the read to a single campaign.
+    pub campaign_id: Option<String>,
+}
+
+/// A low-priority channel and, optionally, its budget cap.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LowPriorityChannelToolParam {
+    /// OWNED_AND_OPERATED, SEARCH_PARTNER or GOOGLE_DISPLAY.
+    pub channel: String,
+    /// The most of the budget this channel may spend, in percent: 0 to 100,
+    /// e.g. 20 for 20%. 0 opts the channel out. Omitted, the channel is
+    /// uncapped.
+    pub cap_percent: Option<f64>,
+}
+
+/// Parameters for setting a campaign's channel controls.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetChannelControlsToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// ID of the campaign (Search, Shopping, Performance Max or Demand Gen).
+    pub campaign_id: String,
+    /// Channels funded first ("High priority"): any of OWNED_AND_OPERATED
+    /// (Google's own properties: Search, YouTube, Maps, Gmail, Discover),
+    /// SEARCH_PARTNER, GOOGLE_DISPLAY. At least one unless
+    /// use_account_defaults is true.
+    pub high_priority: Option<Vec<String>>,
+    /// Channels funded with what the high-priority channels leave ("Low
+    /// priority"), each with an optional cap on its share of the budget.
+    pub low_priority: Option<Vec<LowPriorityChannelToolParam>>,
+    /// `true` removes the campaign's own channel controls so the account
+    /// defaults apply. Pass it without high_priority and low_priority.
+    pub use_account_defaults: Option<bool>,
+}
+
 /// Parameters for setting a campaign's geo target type.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1208,7 +1251,8 @@ pub struct ApplyRecommendationToolParams {
     /// override what Google proposed. Valid keys: callAsset, callExtension,
     /// calloutAsset, calloutExtension, campaignBudget, forecastingSetTargetCpa,
     /// forecastingSetTargetRoas, keyword, leadFormAsset, lowerTargetRoas,
-    /// moveUnusedBudget, raiseTargetCpa, raiseTargetCpaBidTooLow,
+    /// moveUnusedBudget, optimizeForNewCustomers,
+    /// raiseBudgetPerformanceTooLow, raiseTargetCpa, raiseTargetCpaBidTooLow,
     /// responsiveSearchAd, responsiveSearchAdAsset,
     /// responsiveSearchAdImproveAdStrength, sitelinkAsset, sitelinkExtension,
     /// targetCpaOptIn, targetRoasOptIn, textAd, useBroadMatchKeyword.
@@ -2544,7 +2588,7 @@ impl GoogleAdsMcp {
     }
 
     #[tool(
-        description = "Change the campaign-level settings of an existing Performance Max campaign; only what is passed changes. Final URL: final_url_expansion (false keeps traffic on the asset groups' final URLs) and text_asset_automation (automatically created text; turning it off needs Final URL expansion off too), plus the URL options final_url_suffix and tracking_url_template (empty string clears). URL exclusions keep Final URL expansion off chosen pages: exclude_urls (exact URLs) and exclude_urls_containing (text in the URL) add them, remove_url_exclusion_ids takes them off; list them with run_gaql: SELECT campaign_criterion.criterion_id, campaign_criterion.webpage.criterion_name, campaign_criterion.webpage.conditions FROM campaign_criterion WHERE campaign.id = <id> AND campaign_criterion.type = 'WEBPAGE' AND campaign_criterion.negative = TRUE. Video: video_enhancements=false stops Google making vertical and shorter versions of the campaign's videos; add the videos themselves with update_asset_group (add_youtube_video_ids). Channels: google_search, search_partners, display_network and youtube set the campaign's network settings; search_partners needs google_search on. Google's v25 reference does not say which network settings a Performance Max campaign accepts, so Google decides on apply and nothing is written if it refuses. The tool reads the campaign first and refuses one that is not Performance Max. Read the current values with run_gaql: SELECT campaign.asset_automation_settings, campaign.network_settings.target_google_search, campaign.network_settings.target_search_network, campaign.network_settings.target_content_network, campaign.network_settings.target_youtube, campaign.final_url_suffix, campaign.tracking_url_template FROM campaign WHERE campaign.id = <id>. Returns a preview — call confirm_and_apply to execute."
+        description = "Change the campaign-level settings of an existing Performance Max campaign; only what is passed changes. Final URL: final_url_expansion (false keeps traffic on the asset groups' final URLs) and text_asset_automation (automatically created text; turning it off needs Final URL expansion off too), plus the URL options final_url_suffix and tracking_url_template (empty string clears). URL exclusions keep Final URL expansion off chosen pages: exclude_urls (exact URLs) and exclude_urls_containing (text in the URL) add them, remove_url_exclusion_ids takes them off; list them with run_gaql: SELECT campaign_criterion.criterion_id, campaign_criterion.webpage.criterion_name, campaign_criterion.webpage.conditions FROM campaign_criterion WHERE campaign.id = <id> AND campaign_criterion.type = 'WEBPAGE' AND campaign_criterion.negative = TRUE. Video: video_enhancements=false stops Google making vertical and shorter versions of the campaign's videos; add the videos themselves with update_asset_group (add_youtube_video_ids). Channels: google_search, search_partners, display_network and youtube set the campaign's network settings; search_partners needs google_search on. Google's v26 reference does not say which network settings a Performance Max campaign accepts, so Google decides on apply and nothing is written if it refuses. The tool reads the campaign first and refuses one that is not Performance Max. Read the current values with run_gaql: SELECT campaign.asset_automation_settings, campaign.network_settings.target_google_search, campaign.network_settings.target_search_network, campaign.network_settings.target_content_network, campaign.network_settings.target_youtube, campaign.final_url_suffix, campaign.tracking_url_template FROM campaign WHERE campaign.id = <id>. Returns a preview — call confirm_and_apply to execute."
     )]
     async fn update_pmax_campaign_settings(
         &self,
@@ -2581,6 +2625,65 @@ impl GoogleAdsMcp {
                 exclude_urls: params.exclude_urls.unwrap_or_default(),
                 exclude_urls_containing: params.exclude_urls_containing.unwrap_or_default(),
                 remove_url_exclusion_ids: params.remove_url_exclusion_ids.unwrap_or_default(),
+            },
+            &client,
+        )
+        .await
+        {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Read channel controls: for each campaign, the channel priorities and budget caps on its budget (budgetNetworkSettings: TIER1 is high priority and funded first, TIER2 low priority; capPercentMillis is milli-percent, 50000 = 50%), whether Google counts the budget eligible and why not, whether the budget is shared, and the account defaults that apply to a budget with no settings of its own. Channels: OWNED_AND_OPERATED (Google's own properties), SEARCH_PARTNER, GOOGLE_DISPLAY."
+    )]
+    async fn get_channel_controls(
+        &self,
+        Parameters(params): Parameters<GetChannelControlsToolParams>,
+    ) -> String {
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let campaign_id = params.campaign_id;
+        self.run_tool(|client| async move {
+            tools::channel_controls::get_channel_controls(&client, &cid, campaign_id.as_deref())
+                .await
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Set a campaign's channel controls (Search, Shopping, Performance Max, Demand Gen): which channels its budget funds first and the most of the budget a low-priority channel may spend. high_priority lists the channels funded first; low_priority lists the rest, each with an optional cap_percent (0 to 100; 0 opts the channel out). Channels: OWNED_AND_OPERATED (Google's own properties: Search, YouTube, Maps, Gmail, Discover), SEARCH_PARTNER, GOOGLE_DISPLAY. Every channel the campaign type supports must be in one of the two lists, or Google refuses the change. use_account_defaults=true removes the campaign's own settings instead. The settings live on the campaign's budget: on a shared budget every campaign of the same type gets them, and the preview says so. The whole of the campaign type's entry is replaced, so pass the full arrangement wanted; read the current one with get_channel_controls. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn set_channel_controls(
+        &self,
+        Parameters(params): Parameters<SetChannelControlsToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+        let client = match GoogleAdsClient::new(&config) {
+            Ok(c) => c,
+            Err(e) => return e.to_json().to_string(),
+        };
+
+        match tools::channel_controls::set_channel_controls(
+            &tools::channel_controls::SetChannelControlsParams {
+                config: &config,
+                customer_id: &cid,
+                campaign_id: &params.campaign_id,
+                high_priority: params.high_priority.unwrap_or_default(),
+                low_priority: params
+                    .low_priority
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|low| tools::channel_controls::LowPriorityChannel {
+                        channel: low.channel,
+                        cap_percent: low.cap_percent,
+                    })
+                    .collect(),
+                use_account_defaults: params.use_account_defaults.unwrap_or(false),
             },
             &client,
         )

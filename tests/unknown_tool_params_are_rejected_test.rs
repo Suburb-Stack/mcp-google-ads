@@ -66,7 +66,7 @@ async fn the_requested_limit_reaches_the_query() {
     let (mock, client) = common::spawn_mock_google_ads().await;
 
     Mock::given(method("POST"))
-        .and(path("/v25/customers/1234567890/googleAds:search"))
+        .and(path("/v26/customers/1234567890/googleAds:search"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "results": [] })))
         .expect(1)
         .mount(&mock)
@@ -91,7 +91,7 @@ async fn an_absent_limit_keeps_the_documented_default() {
     let (mock, client) = common::spawn_mock_google_ads().await;
 
     Mock::given(method("POST"))
-        .and(path("/v25/customers/1234567890/googleAds:search"))
+        .and(path("/v26/customers/1234567890/googleAds:search"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "results": [] })))
         .expect(1)
         .mount(&mock)
@@ -117,7 +117,7 @@ async fn an_out_of_range_limit_is_refused_before_any_http() {
 
     // Nothing may be sent: an unbounded row count is rejected client-side.
     Mock::given(method("POST"))
-        .and(path("/v25/customers/1234567890/googleAds:search"))
+        .and(path("/v26/customers/1234567890/googleAds:search"))
         .respond_with(ResponseTemplate::new(500).set_body_string("MUST NOT BE CALLED"))
         .expect(0)
         .mount(&mock)

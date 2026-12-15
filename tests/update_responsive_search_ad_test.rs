@@ -523,7 +523,7 @@ fn a_blocked_operation_is_refused() {
 async fn a_partial_update_reaches_the_wire_with_only_the_supplied_fields() {
     let mock = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/v25/customers/1234567890/googleAds:mutate"))
+        .and(path("/v26/customers/1234567890/googleAds:mutate"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "mutateOperationResponses": [
                 {"adResult": {"resourceName": "customers/1234567890/ads/555"}}
@@ -532,7 +532,7 @@ async fn a_partial_update_reaches_the_wire_with_only_the_supplied_fields() {
         .expect(1)
         .mount(&mock)
         .await;
-    std::env::set_var("GOOGLE_ADS_API_BASE_URL", format!("{}/v25", mock.uri()));
+    std::env::set_var("GOOGLE_ADS_API_BASE_URL", format!("{}/v26", mock.uri()));
 
     let config = common::test_config();
     let preview = update_responsive_search_ad(&UpdateRsaParams {

@@ -15,7 +15,7 @@ use serde_json::json;
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const SEARCH: &str = "/v25/customers/1234567890/googleAds:search";
+const SEARCH: &str = "/v26/customers/1234567890/googleAds:search";
 
 async fn mount_schedule(mock: &MockServer, rows: serde_json::Value) {
     Mock::given(method("POST"))

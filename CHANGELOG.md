@@ -14,8 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   server does not send or read: `ConversionTrackingSetting.
   enhanced_conversions_for_leads_enabled` is removed, the hotel-specific
   `AdGroupBidModifier` fields and `HotelDateSelectionType` are renamed, and a
-  Local Services Performance Max campaign needs `country_code` on creation.
-  Not yet exercised against the live API: the test suite runs on mocks.
+  Local Services Performance Max campaign needs `country_code` on creation,
+  and the hotel-specific `CriterionError` reasons are renamed. Checked
+  against the full v26 release notes. Not yet exercised against the live
+  API: the test suite runs on mocks.
+- `apply_recommendation` accepts the two `apply_parameters` variants v26
+  adds: `raiseBudgetPerformanceTooLow` (v26) and `optimizeForNewCustomers`
+  (v26.1). The parameter whitelist would have refused them.
 
 ### Added
 

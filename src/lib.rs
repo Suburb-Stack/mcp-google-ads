@@ -1251,7 +1251,8 @@ pub struct ApplyRecommendationToolParams {
     /// override what Google proposed. Valid keys: callAsset, callExtension,
     /// calloutAsset, calloutExtension, campaignBudget, forecastingSetTargetCpa,
     /// forecastingSetTargetRoas, keyword, leadFormAsset, lowerTargetRoas,
-    /// moveUnusedBudget, raiseTargetCpa, raiseTargetCpaBidTooLow,
+    /// moveUnusedBudget, optimizeForNewCustomers,
+    /// raiseBudgetPerformanceTooLow, raiseTargetCpa, raiseTargetCpaBidTooLow,
     /// responsiveSearchAd, responsiveSearchAdAsset,
     /// responsiveSearchAdImproveAdStrength, sitelinkAsset, sitelinkExtension,
     /// targetCpaOptIn, targetRoasOptIn, textAd, useBroadMatchKeyword.

@@ -124,6 +124,8 @@ pub const APPLY_RECOMMENDATION_PARAMETER_KEYS: &[&str] = &[
     "leadFormAsset",
     "lowerTargetRoas",
     "moveUnusedBudget",
+    "optimizeForNewCustomers",
+    "raiseBudgetPerformanceTooLow",
     "raiseTargetCpa",
     "raiseTargetCpaBidTooLow",
     "responsiveSearchAd",

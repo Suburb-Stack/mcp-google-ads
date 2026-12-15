@@ -116,7 +116,7 @@ fn messages_from_failure(detail: &serde_json::Value) -> Option<Vec<String>> {
     )
 }
 
-/// `type.googleapis.com/google.ads.googleads.v25.errors.GoogleAdsFailure` → `v25`.
+/// `type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure` → `v26`.
 /// Reading it off the response beats hardcoding a constant: it reports the
 /// version Google actually answered in, which is the one that could not name
 /// the error code.

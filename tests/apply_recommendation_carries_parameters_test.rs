@@ -20,7 +20,7 @@ async fn parameters_reach_the_operation_body() {
     let (mock, client) = common::spawn_mock_google_ads().await;
 
     Mock::given(method("POST"))
-        .and(path("/v25/customers/1234567890/recommendations:apply"))
+        .and(path("/v26/customers/1234567890/recommendations:apply"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "results": [] })))
         .expect(1)
         .mount(&mock)
@@ -70,7 +70,7 @@ async fn omitting_parameters_still_sends_a_bare_operation() {
     let (mock, client) = common::spawn_mock_google_ads().await;
 
     Mock::given(method("POST"))
-        .and(path("/v25/customers/1234567890/recommendations:apply"))
+        .and(path("/v26/customers/1234567890/recommendations:apply"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "results": [] })))
         .expect(1)
         .mount(&mock)

@@ -5,6 +5,43 @@ All notable changes to `mcp-google-ads` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0-suburbstack.12] - 2026-12-15
+
+### Changed
+
+- The REST surface moves to Google Ads **v26** (released 2026-10-14; calls go
+  to its latest minor, v26.3). v26's breaking changes are in fields this
+  server does not send or read: `ConversionTrackingSetting.
+  enhanced_conversions_for_leads_enabled` is removed, the hotel-specific
+  `AdGroupBidModifier` fields and `HotelDateSelectionType` are renamed, and a
+  Local Services Performance Max campaign needs `country_code` on creation.
+  Not yet exercised against the live API: the test suite runs on mocks.
+
+### Added
+
+- `set_channel_controls`: sets a campaign's channel controls, new in v26.1,
+  for Search, Shopping, Performance Max and Demand Gen. `high_priority` lists
+  the channels the budget funds first (`TIER1`), `low_priority` the rest
+  (`TIER2`), each with an optional `cap_percent` on its share of the budget
+  (sent as `cap_percent_millis`; 0 opts the channel out). Channels are
+  `OWNED_AND_OPERATED`, `SEARCH_PARTNER` and `GOOGLE_DISPLAY`.
+  `use_account_defaults` removes the campaign's own settings. The settings
+  live on the budget (`CampaignBudget.budget_network_settings`, one entry per
+  campaign type): the tool reads the campaign and its budget, replaces that
+  campaign type's entry and keeps any others, in one `campaignBudgetOperation`
+  masked to the field. The preview shows before and after, says when the
+  budget is shared, and passes on Google's ineligibility reasons. Refused
+  before a round trip: no high-priority channel, a channel in both tiers, a
+  cap outside 0 to 100. Google requires every channel the campaign type
+  supports to be assigned; its reference does not list them per type, so that
+  check is Google's on apply.
+- `get_channel_controls`: reads each campaign's channel priorities and budget
+  caps, the budget's `budget_network_eligibility`, whether it is shared, and
+  the account defaults (`customer_budget_network_setting`). If the defaults
+  cannot be read the campaigns are still returned, with the error.
+- `customerBudgetNetworkSettingOperation` joins the mutate whitelist. No tool
+  writes the account defaults yet.
+
 ## [0.13.0-suburbstack.11] - 2026-12-15
 
 ### Fixed

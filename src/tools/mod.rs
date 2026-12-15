@@ -9,6 +9,7 @@ pub mod bidding;
 pub mod budget;
 pub mod campaigns;
 pub mod campaigns_write;
+pub mod channel_controls;
 pub mod confirm;
 pub mod conversions;
 pub mod demographics;

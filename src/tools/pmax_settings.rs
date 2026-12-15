@@ -2,19 +2,19 @@
 //! Final URL expansion, text customisation, video enhancements, URL options
 //! and the networks the campaign serves on.
 //!
-//! Checked against the Google Ads API v25 reference:
+//! Checked against the Google Ads API v26 reference:
 //! - `CallAsset`: `country_code` and `phone_number` required; the assets guide
 //!   lists the call asset as mutable and linked by `CampaignAsset`
 //!   (field type `CALL`). Performance Max takes it at campaign level: only the
 //!   types in the asset group table can be linked to an asset group.
 //! - `Campaign.asset_automation_settings`: one `AssetAutomationSetting` per
-//!   `AssetAutomationType`. `Campaign.url_expansion_opt_out` is not in v25;
+//!   `AssetAutomationType`. `Campaign.url_expansion_opt_out` is not in v26;
 //!   Final URL expansion is `FINAL_URL_EXPANSION_TEXT_ASSET_AUTOMATION`.
 //! - URL exclusions for Final URL expansion are negative `WEBPAGE` campaign
 //!   criteria (Performance Max campaign criteria guide). `WebpageInfo` needs
 //!   `criterion_name` and `conditions` on create; both are immutable, so an
 //!   exclusion is changed by removing it and adding another.
-//! - `Campaign.NetworkSettings`: six bools. The v25 reference does not say
+//! - `Campaign.NetworkSettings`: six bools. The v26 reference does not say
 //!   which of them a Performance Max campaign accepts, so the server sends
 //!   what it is asked to and Google decides on apply.
 
@@ -412,7 +412,7 @@ pub fn draft_pmax_campaign_settings(
             serde_json::Value::Object(network_changes),
         );
         notes.push(
-            "Google's v25 reference lists these network settings but does not say which \
+            "Google's v26 reference lists these network settings but does not say which \
              of them a Performance Max campaign accepts. Google decides when the plan is \
              applied: if it refuses one, nothing in this plan is written.",
         );

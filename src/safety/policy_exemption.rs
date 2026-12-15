@@ -299,14 +299,14 @@ pub fn summarize_failure(details: &[String]) -> Value {
 mod tests {
     use super::*;
 
-    /// Real shape of a HEALTH_IN_PERSONALIZED_ADS rejection (v25).
+    /// Real shape of a HEALTH_IN_PERSONALIZED_ADS rejection (v26).
     fn health_failure(index: Option<u64>, text: &str, exemptible: bool) -> String {
         let mut path = json!({"fieldName": "mutate_operations"});
         if let Some(i) = index {
             path["index"] = json!(i);
         }
         json!({
-            "@type": "type.googleapis.com/google.ads.googleads.v25.errors.GoogleAdsFailure",
+            "@type": "type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure",
             "errors": [{
                 "errorCode": {"policyViolationError": "POLICY_ERROR"},
                 "message": "A policy was violated. See PolicyViolationDetails for more detail.",

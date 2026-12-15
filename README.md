@@ -15,7 +15,7 @@
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-2021-orange.svg)](https://rust-lang.org)
 [![MCP](https://img.shields.io/badge/MCP-compatible-green.svg)](https://modelcontextprotocol.io)
-[![Google Ads API](https://img.shields.io/badge/Google%20Ads%20API-v25-4285F4.svg)](https://developers.google.com/google-ads/api)
+[![Google Ads API](https://img.shields.io/badge/Google%20Ads%20API-v26-4285F4.svg)](https://developers.google.com/google-ads/api)
 
 </div>
 
@@ -180,6 +180,7 @@ All configuration is via environment variables. No config files.
 | `get_matched_locations` | Matched locations for a campaign at suburb/postcode level, with names, metrics and whether each is targeted, excluded or not a target |
 | `get_ad_schedule_performance` | When a campaign's ads showed: metrics for every hour of every day of the week, with totals by day and by hour, beside the campaign's current ad schedule and its bid adjustments |
 | `get_campaign_demographics` | Demographic criteria (age, gender, income, parental status) set at campaign level, with each campaign's channel type; where a Performance Max campaign's exclusions appear |
+| `get_channel_controls` | Channel priorities and budget caps on each campaign's budget, the budget's eligibility, and the account defaults |
 | `list_recommendations` | Active Google Ads recommendations |
 | `list_extensions` | List campaign extensions (sitelinks, callouts, snippets, call assets) |
 | `discover_keywords` | Keyword ideas from seed keywords (Keyword Planner) |
@@ -226,6 +227,7 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | `remove_extension` | Remove a campaign extension (destructive) |
 | `create_pmax_campaign` | Performance Max campaign with text assets, images and logo (by asset ID), optional YouTube videos and Brand Guidelines; Final URL expansion, text customisation and video enhancements can be turned off; locations by geo target ID or radius, exclusions, presence option |
 | `update_pmax_campaign_settings` | Change a Performance Max campaign's settings: Final URL expansion, text customisation, video enhancements, URL exclusions, final URL suffix, tracking template, and the networks it serves on (Google Search, Search partners, Display Network, YouTube) |
+| `set_channel_controls` | Set a campaign's channel controls: which channels (Google's own properties, search partners, Display Network) its budget funds first, and a cap on the budget share of a low-priority channel; or go back to the account defaults |
 | `create_call_asset` | Create a call asset (phone number) and link it to a campaign; how a Performance Max campaign gets one |
 | `update_call_asset` | Change a call asset's phone number, country code or call conversion settings in place |
 | `create_asset_group` | Add an asset group to an existing Performance Max campaign, with its text assets and images (by asset ID) and, optionally, videos, call to action, display paths, search themes and audiences; follows the campaign's Brand Guidelines |
@@ -304,7 +306,7 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | | **mcp-google-ads** (this) | [adloop](https://github.com/kLOsk/adloop) | [mikdeangelis](https://github.com/mikdeangelis/mcp-google-ads) | [grantweston](https://github.com/grantweston/google-ads-mcp-complete) | [Official Google](https://github.com/googleads/google-ads-mcp) |
 |---|---|---|---|---|---|
 | **Language** | Rust | Python | Python | Python | Python |
-| **API version** | v25 | v25 | v25 | v21 | v25 |
+| **API version** | v26 | v25 | v25 | v21 | v25 |
 | **Total tools** | 50 | 43 | 52 | 63 | 2 |
 | **Write tools** | 32 | 16 | 26 | 25 | 0 |
 | **Tests** | 322 | partial | 0 | 0 | N/A |

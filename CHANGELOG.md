@@ -5,6 +5,43 @@ All notable changes to `mcp-google-ads` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0-suburbstack.9] - 2026-12-15
+
+### Added
+
+- `create_asset_group`: adds an asset group to an existing Performance Max
+  campaign. Until now an asset group could only be made together with its
+  campaign (`create_pmax_campaign`); an existing one could have assets linked
+  and signals added, nothing more. The tool takes the campaign ID, a name,
+  final URLs, 3-15 headlines, 1-5 long headlines, 2-5 descriptions and the
+  asset IDs of at least one landscape and one square image, and sends them as
+  one request, since Google creates an asset group only with its minimum
+  assets. It reads the campaign first and refuses one that is not Performance
+  Max or has been removed.
+  The business name and logos follow the campaign's Brand Guidelines. On, they
+  belong to the campaign and show with every asset group, so `business_name`,
+  `logo_asset_ids` and `landscape_logo_asset_ids` are refused. Off, the asset
+  group needs its own: `business_name` and 1-5 `logo_asset_ids` are required.
+  The asset group starts PAUSED unless `start_paused` is false.
+  What Google recommends beyond the minimum goes in the same request, all of
+  it optional: portrait images, `youtube_video_ids` (a video ID or its URL, up
+  to 5), `call_to_action` (automated when left out), display paths `path1` and
+  `path2`, and the signal, `search_themes` and `audience_ids`. The preview's
+  `not_supplied` lists the recommended ones the asset group will lack.
+- `update_asset_group`: edits an existing Performance Max asset group in one
+  request, changing only what is passed. Its own fields are `name`,
+  `final_urls` and the display paths (an empty string clears a path).
+  `add_headlines`, `add_long_headlines`, `add_descriptions` and
+  `add_youtube_video_ids` create assets and link them; `link_assets` links
+  assets already in the account and `remove_assets` takes links off, each by
+  asset ID and field type. New links are made before removals, so replacing a
+  headline or an image never takes the asset group under Google's minimums.
+  An asset group already at a maximum needs the removal applied first, in a
+  call of its own.
+- `pause_entity`, `enable_entity` and `remove_entity` take the entity type
+  `asset_group`, so a Performance Max asset group can be paused, started and
+  removed. Removal needs double confirmation, as for the other types.
+
 ## [0.13.0-suburbstack.8] - 2026-12-14
 
 ### Added

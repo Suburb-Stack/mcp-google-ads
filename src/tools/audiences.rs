@@ -80,6 +80,59 @@ pub fn add_audience_targeting(
 /// Maximum length of a Performance Max search theme, per the Google Ads API.
 const MAX_SEARCH_THEME_LEN: usize = 80;
 
+/// Hold search themes to Google's limits: not empty, at most 80 chars.
+pub(crate) fn validate_search_themes(search_themes: &[String]) -> Result<()> {
+    for theme in search_themes {
+        if theme.trim().is_empty() {
+            return Err(McpGoogleAdsError::Validation(
+                "Search theme cannot be empty".to_string(),
+            ));
+        }
+        if theme.chars().count() > MAX_SEARCH_THEME_LEN {
+            return Err(McpGoogleAdsError::Validation(format!(
+                "Search theme '{}' is {} chars, exceeds the {} char limit",
+                theme,
+                theme.chars().count(),
+                MAX_SEARCH_THEME_LEN
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// One `assetGroupSignalOperation` per search theme and per audience, for an
+/// asset group named by resource (a temporary one in a create request).
+pub(crate) fn signal_operations(
+    asset_group_resource: &str,
+    cid: &str,
+    search_themes: &[String],
+    audience_ids: &[String],
+) -> Vec<serde_json::Value> {
+    let themes = search_themes.iter().map(|theme| {
+        json!({
+            "assetGroupSignalOperation": {
+                "create": {
+                    "assetGroup": asset_group_resource,
+                    "searchTheme": { "text": theme }
+                }
+            }
+        })
+    });
+    let audiences = audience_ids.iter().map(|audience_id| {
+        json!({
+            "assetGroupSignalOperation": {
+                "create": {
+                    "assetGroup": asset_group_resource,
+                    "audience": {
+                        "audience": format!("customers/{}/audiences/{}", cid, audience_id)
+                    }
+                }
+            }
+        })
+    });
+    themes.chain(audiences).collect()
+}
+
 /// Add signals to a Performance Max asset group.
 ///
 /// PMax does NOT take audiences as campaign criteria — `add_audience_targeting`
@@ -112,50 +165,11 @@ pub fn add_asset_group_signal(
         ));
     }
 
-    for theme in search_themes {
-        if theme.trim().is_empty() {
-            return Err(McpGoogleAdsError::Validation(
-                "Search theme cannot be empty".to_string(),
-            ));
-        }
-        if theme.chars().count() > MAX_SEARCH_THEME_LEN {
-            return Err(McpGoogleAdsError::Validation(format!(
-                "Search theme '{}' is {} chars, exceeds the {} char limit",
-                theme,
-                theme.chars().count(),
-                MAX_SEARCH_THEME_LEN
-            )));
-        }
-    }
+    validate_search_themes(search_themes)?;
 
     let cid = crate::client::GoogleAdsClient::normalize_customer_id(customer_id);
     let asset_group_resource = format!("customers/{}/assetGroups/{}", cid, asset_group_id);
-
-    let mut operations: Vec<serde_json::Value> = Vec::new();
-
-    for theme in search_themes {
-        operations.push(json!({
-            "assetGroupSignalOperation": {
-                "create": {
-                    "assetGroup": asset_group_resource,
-                    "searchTheme": { "text": theme }
-                }
-            }
-        }));
-    }
-
-    for audience_id in audience_ids {
-        operations.push(json!({
-            "assetGroupSignalOperation": {
-                "create": {
-                    "assetGroup": asset_group_resource,
-                    "audience": {
-                        "audience": format!("customers/{}/audiences/{}", cid, audience_id)
-                    }
-                }
-            }
-        }));
-    }
+    let operations = signal_operations(&asset_group_resource, &cid, search_themes, audience_ids);
 
     let changes = json!({
         "asset_group_id": asset_group_id,

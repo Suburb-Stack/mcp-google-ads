@@ -225,6 +225,8 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | `create_structured_snippets` | Structured snippet extensions |
 | `remove_extension` | Remove a campaign extension (destructive) |
 | `create_pmax_campaign` | Performance Max campaign with text assets, images and logo (by asset ID) and Brand Guidelines; locations by geo target ID or radius, exclusions, presence option |
+| `create_asset_group` | Add an asset group to an existing Performance Max campaign, with its text assets and images (by asset ID) and, optionally, videos, call to action, display paths, search themes and audiences; follows the campaign's Brand Guidelines |
+| `update_asset_group` | Edit a Performance Max asset group: name, final URLs, display paths, new text and videos, assets linked and taken off, in one request |
 | `add_audience_targeting` | Target audiences (TARGETING/OBSERVATION) |
 | `create_portfolio_bidding_strategy` | Portfolio bidding (CPA, ROAS, impression share) |
 | `create_conversion_action` | Create a conversion action for server-side click uploads (UPLOAD_CLICKS, gclid-based) |
@@ -240,8 +242,8 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | `replace_ad_schedule` | Write a campaign's exact ad schedule (empty = run at all hours); the reverse of the three above |
 | `apply_recommendation` | Apply a Google recommendation, optionally with type-specific `apply_parameters` |
 | `dismiss_recommendation` | Dismiss a recommendation |
-| `pause_entity` | Pause campaign/ad group/ad/keyword |
-| `enable_entity` | Enable paused entity |
+| `pause_entity` | Pause campaign/ad group/ad/keyword/asset group |
+| `enable_entity` | Enable paused entity (campaign/ad group/ad/keyword/asset group) |
 | `remove_entity` | Permanently remove entity (destructive) |
 | `confirm_and_apply` | Execute a previewed change (dry_run=true default) |
 

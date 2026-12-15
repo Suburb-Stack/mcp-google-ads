@@ -935,7 +935,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-google-ads"
-version = "0.13.0-suburbstack.8"
+version = "0.13.0-suburbstack.9"
 dependencies = [
  "base64 0.22.1",
  "chrono",

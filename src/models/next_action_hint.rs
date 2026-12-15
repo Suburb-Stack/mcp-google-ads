@@ -95,6 +95,19 @@ impl NextActionHint {
             ),
         }
     }
+
+    /// Hint for an asset group added to an existing Performance Max campaign
+    /// in PAUSED status: its ID is only known once the plan is applied.
+    pub fn enable_asset_group_after_create() -> Self {
+        Self {
+            tool: "enable_entity".to_string(),
+            params: serde_json::json!({
+                "entity_type": "asset_group",
+                "entity_id": "<resolve asset_group_id from confirm_and_apply response>",
+            }),
+            description: "The asset group was drafted in PAUSED status. After confirm_and_apply, read the new asset group's id from the assetGroupResult resource name (customers/{cid}/assetGroups/{id}) in the response and call enable_entity with entity_type='asset_group' to start it serving.".to_string(),
+        }
+    }
 }
 
 #[cfg(test)]

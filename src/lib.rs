@@ -836,7 +836,8 @@ pub struct CreateAssetGroupToolParams {
     pub customer_id: Option<String>,
     /// ID of the Performance Max campaign the asset group is added to.
     pub campaign_id: String,
-    /// Name of the new asset group, unique among the campaign's asset groups.
+    /// Name of the new asset group (max 128 chars), unique among the
+    /// campaign's asset groups.
     pub asset_group_name: String,
     /// Final URLs: the landing page this asset group sends people to.
     pub final_urls: Vec<String>,
@@ -864,7 +865,7 @@ pub struct CreateAssetGroupToolParams {
     /// campaign with Brand Guidelines off, where it is required. Leave out
     /// when the campaign has Brand Guidelines on: the campaign's logos apply.
     pub logo_asset_ids: Option<Vec<String>>,
-    /// Asset IDs of up to 5 landscape logos (4:1, at least 512x128). Optional,
+    /// Asset IDs of landscape logos (4:1, at least 512x128). Optional,
     /// and only for a campaign with Brand Guidelines off.
     pub landscape_logo_asset_ids: Option<Vec<String>>,
     /// Display URL path 1 (max 15 chars), e.g. "driveways" in
@@ -872,7 +873,7 @@ pub struct CreateAssetGroupToolParams {
     pub path1: Option<String>,
     /// Display URL path 2 (max 15 chars). Needs path1. Optional.
     pub path2: Option<String>,
-    /// Up to 5 YouTube videos, each a video ID or its URL. Optional and
+    /// Up to 15 YouTube videos, each a video ID or its URL. Optional and
     /// recommended: without a video Google may generate one from the images.
     pub youtube_video_ids: Option<Vec<String>>,
     /// Call to action: LEARN_MORE, GET_QUOTE, APPLY_NOW, SIGN_UP, CONTACT_US,
@@ -899,7 +900,7 @@ pub struct UpdateAssetGroupToolParams {
     pub customer_id: Option<String>,
     /// ID of the asset group to edit.
     pub asset_group_id: String,
-    /// New name, unique among the campaign's asset groups.
+    /// New name (max 128 chars), unique among the campaign's asset groups.
     pub name: Option<String>,
     /// New final URLs. Replaces the ones the asset group has.
     pub final_urls: Option<Vec<String>>,

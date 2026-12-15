@@ -506,7 +506,7 @@ pub const VALID_CALL_TO_ACTIONS: &[&str] = &[
 ];
 
 /// Most YouTube videos one asset group takes.
-const MAX_YOUTUBE_VIDEOS: usize = 5;
+const MAX_YOUTUBE_VIDEOS: usize = 15;
 
 fn parse_call_to_action(call_to_action: &str) -> Result<String> {
     let value = call_to_action
@@ -572,6 +572,21 @@ fn youtube_asset_create(asset_resource: &str, video_id: &str) -> serde_json::Val
     })
 }
 
+/// Google's limit on an asset group's name.
+const MAX_ASSET_GROUP_NAME_LEN: usize = 128;
+
+/// An asset group name: 1 to 128 characters.
+fn validate_asset_group_name(name: &str) -> Result<()> {
+    let chars = name.chars().count();
+    if chars == 0 || chars > MAX_ASSET_GROUP_NAME_LEN {
+        return Err(McpGoogleAdsError::Validation(format!(
+            "An asset group name is 1 to {} characters, got {}",
+            MAX_ASSET_GROUP_NAME_LEN, chars
+        )));
+    }
+    Ok(())
+}
+
 /// A numeric ID that becomes part of a resource name.
 fn parse_numeric_id(id: &str, what: &str) -> Result<String> {
     let id = id.trim();
@@ -605,7 +620,7 @@ pub struct CreateAssetGroupParams<'a> {
     /// Display URL paths, 15 chars each. Optional.
     pub path1: Option<&'a str>,
     pub path2: Option<&'a str>,
-    /// YouTube videos, by video ID or URL. Up to 5, optional: without one
+    /// YouTube videos, by video ID or URL. Up to 15, optional: without one
     /// Google may make videos from the other assets.
     pub youtube_video_ids: Vec<String>,
     /// Call to action (GET_QUOTE, BOOK_NOW...). `None` leaves it automated.
@@ -722,11 +737,7 @@ pub fn draft_asset_group(
     let campaign_id = parse_campaign_id(params.campaign_id)?;
 
     let name = params.asset_group_name.trim();
-    if name.is_empty() {
-        return Err(McpGoogleAdsError::Validation(
-            "asset_group_name is required".to_string(),
-        ));
-    }
+    validate_asset_group_name(name)?;
     validate_text_assets(
         &params.headlines,
         &params.long_headlines,
@@ -814,7 +825,7 @@ pub fn draft_asset_group(
                 &images.landscape_logo_asset_ids,
                 "landscape_logo_asset_ids (4:1)",
                 0,
-                5,
+                20,
             )?,
         )
     };
@@ -1090,11 +1101,7 @@ pub fn update_asset_group(params: &UpdateAssetGroupParams) -> Result<serde_json:
     changes.insert("asset_group_id".to_string(), json!(asset_group_id));
     if let Some(name) = params.name {
         let name = name.trim();
-        if name.is_empty() {
-            return Err(McpGoogleAdsError::Validation(
-                "name cannot be empty".to_string(),
-            ));
-        }
+        validate_asset_group_name(name)?;
         asset_group["name"] = json!(name);
         update_mask.push("name");
         changes.insert("name".to_string(), json!(name));
@@ -1999,6 +2006,8 @@ mod tests {
             draft_asset_group(&params, &campaign).is_err()
         };
         assert!(refused(&|p| p.asset_group_name = " "));
+        let long_name = "A".repeat(129);
+        assert!(refused(&|p| p.asset_group_name = &long_name));
         assert!(refused(&|p| p.campaign_id = "Concrete PMax"));
         assert!(refused(&|p| p.campaign_id = ""));
         assert!(refused(&|p| p.final_urls = vec![]));
@@ -2218,7 +2227,7 @@ mod tests {
             &|p| p.youtube_video_ids = vec!["not a video".to_string()]
         ));
         assert!(refused(&|p| {
-            p.youtube_video_ids = vec!["dQw4w9WgXcQ".to_string(); 6]
+            p.youtube_video_ids = vec!["dQw4w9WgXcQ".to_string(); 16]
         }));
         assert!(refused(&|p| p.call_to_action = Some("CALL_US_MAYBE")));
         assert!(refused(&|p| p.search_themes = vec!["a".repeat(81)]));

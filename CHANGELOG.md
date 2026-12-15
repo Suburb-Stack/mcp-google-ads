@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The asset group starts PAUSED unless `start_paused` is false.
   What Google recommends beyond the minimum goes in the same request, all of
   it optional: portrait images, `youtube_video_ids` (a video ID or its URL, up
-  to 5), `call_to_action` (automated when left out), display paths `path1` and
+  to 15), `call_to_action` (automated when left out), display paths `path1` and
   `path2`, and the signal, `search_themes` and `audience_ids`. The preview's
   `not_supplied` lists the recommended ones the asset group will lack.
 - `update_asset_group`: edits an existing Performance Max asset group in one

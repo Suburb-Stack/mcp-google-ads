@@ -29,6 +29,8 @@ fn base(config: &Config, start_paused: bool) -> CreatePmaxCampaignParams<'_> {
             landscape_logo_asset_ids: vec![],
         },
         brand_guidelines_enabled: None,
+        youtube_video_ids: vec![],
+        automation: Default::default(),
         start_paused,
     }
 }

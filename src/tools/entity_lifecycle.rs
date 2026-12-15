@@ -5,7 +5,7 @@ use crate::error::{McpGoogleAdsError, Result};
 use crate::safety::guards::check_blocked_operation;
 use crate::safety::preview::{store_plan, ChangePlan};
 
-const VALID_ENTITY_TYPES: &[&str] = &["campaign", "ad_group", "ad", "keyword"];
+const VALID_ENTITY_TYPES: &[&str] = &["campaign", "ad_group", "ad", "keyword", "asset_group"];
 
 /// Build the resource name and operation key for a given entity type.
 fn entity_resource_and_op(
@@ -29,6 +29,11 @@ fn entity_resource_and_op(
         "keyword" => (
             format!("customers/{}/adGroupCriteria/{}", cid, entity_id),
             "adGroupCriterionOperation".to_string(),
+        ),
+        // A Performance Max campaign's asset group.
+        "asset_group" => (
+            format!("customers/{}/assetGroups/{}", cid, entity_id),
+            "assetGroupOperation".to_string(),
         ),
         _ => {
             return Err(McpGoogleAdsError::Validation(format!(
@@ -76,7 +81,7 @@ fn build_remove_operation(
     }))
 }
 
-/// Pause an entity (campaign, ad group, ad, or keyword).
+/// Pause an entity (campaign, ad group, ad, keyword, or asset group).
 ///
 /// Sets the entity's status to PAUSED.
 pub fn pause_entity(
@@ -111,7 +116,7 @@ pub fn pause_entity(
     Ok(preview)
 }
 
-/// Enable an entity (campaign, ad group, ad, or keyword).
+/// Enable an entity (campaign, ad group, ad, keyword, or asset group).
 ///
 /// Sets the entity's status to ENABLED.
 pub fn enable_entity(
@@ -146,7 +151,7 @@ pub fn enable_entity(
     Ok(preview)
 }
 
-/// Remove an entity (campaign, ad group, ad, or keyword).
+/// Remove an entity (campaign, ad group, ad, keyword, or asset group).
 ///
 /// Uses the dedicated `remove` operation in the mutate request. This is a
 /// destructive operation and requires double confirmation.
@@ -263,6 +268,45 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(res, "customers/1234567890/adGroupCriteria/888");
         assert_eq!(op, "adGroupCriterionOperation");
+
+        let (res, op) = entity_resource_and_op("1234567890", "asset_group", "999")
+            .ok()
+            .unwrap_or_default();
+        assert_eq!(res, "customers/1234567890/assetGroups/999");
+        assert_eq!(op, "assetGroupOperation");
+    }
+
+    #[test]
+    fn test_asset_group_status_and_remove() {
+        let config = Config::default();
+        for (preview, status) in [
+            (
+                enable_entity(&config, "123-456-7890", "asset_group", "999"),
+                "ENABLED",
+            ),
+            (
+                pause_entity(&config, "123-456-7890", "asset_group", "999"),
+                "PAUSED",
+            ),
+        ] {
+            let preview = preview.unwrap();
+            let plan = crate::safety::preview::get_plan(preview["plan_id"].as_str().unwrap())
+                .expect("plan stored");
+            assert_eq!(
+                plan.mutate_operations,
+                vec![json!({
+                    "assetGroupOperation": {
+                        "update": {
+                            "resourceName": "customers/1234567890/assetGroups/999",
+                            "status": status
+                        },
+                        "updateMask": "status"
+                    }
+                })]
+            );
+        }
+        let preview = remove_entity(&config, "123-456-7890", "asset_group", "999").unwrap();
+        assert_eq!(preview["requires_double_confirm"], true);
     }
 
     #[test]

@@ -671,7 +671,8 @@ pub struct SetConversionActionPrimaryToolParams {
 pub struct EntityActionParams {
     /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
     pub customer_id: Option<String>,
-    /// Entity type: campaign, ad_group, ad, or keyword.
+    /// Entity type: campaign, ad_group, ad, keyword, or asset_group (a
+    /// Performance Max asset group).
     pub entity_type: String,
     /// The entity ID.
     pub entity_id: String,
@@ -825,6 +826,104 @@ pub struct CreatePmaxCampaignToolParams {
     pub negative_geo_target_type: Option<models::GeoTargetType>,
     /// If true, campaign starts PAUSED (default true).
     pub start_paused: Option<bool>,
+}
+
+/// Parameters for adding an asset group to an existing Performance Max campaign.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateAssetGroupToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// ID of the Performance Max campaign the asset group is added to.
+    pub campaign_id: String,
+    /// Name of the new asset group (max 128 chars), unique among the
+    /// campaign's asset groups.
+    pub asset_group_name: String,
+    /// Final URLs: the landing page this asset group sends people to.
+    pub final_urls: Vec<String>,
+    /// Headlines (3-15, max 30 chars each).
+    pub headlines: Vec<String>,
+    /// Long headlines (1-5, max 90 chars each).
+    pub long_headlines: Vec<String>,
+    /// Descriptions (2-5, max 90 chars each).
+    pub descriptions: Vec<String>,
+    /// Asset IDs of 1-20 landscape images (1.91:1, at least 600x314). Each is
+    /// an image already in the account: upload it with `upload_image_asset`,
+    /// apply that, and pass the new asset's numeric ID, or reuse the ID of an
+    /// image another asset group already shows. Required: Google creates an
+    /// asset group only with its images in the same request.
+    pub marketing_image_asset_ids: Vec<String>,
+    /// Asset IDs of 1-20 square images (1:1, at least 300x300). Required.
+    pub square_marketing_image_asset_ids: Vec<String>,
+    /// Asset IDs of up to 20 portrait images (4:5, at least 480x600). Optional.
+    pub portrait_marketing_image_asset_ids: Option<Vec<String>>,
+    /// Business name (max 25 chars). Only for a campaign with Brand Guidelines
+    /// off, where it is required. Leave out when the campaign has Brand
+    /// Guidelines on: the campaign's business name applies.
+    pub business_name: Option<String>,
+    /// Asset IDs of 1-5 square logos (1:1, at least 128x128). Only for a
+    /// campaign with Brand Guidelines off, where it is required. Leave out
+    /// when the campaign has Brand Guidelines on: the campaign's logos apply.
+    pub logo_asset_ids: Option<Vec<String>>,
+    /// Asset IDs of landscape logos (4:1, at least 512x128). Optional,
+    /// and only for a campaign with Brand Guidelines off.
+    pub landscape_logo_asset_ids: Option<Vec<String>>,
+    /// Display URL path 1 (max 15 chars), e.g. "driveways" in
+    /// example.com/driveways. Optional.
+    pub path1: Option<String>,
+    /// Display URL path 2 (max 15 chars). Needs path1. Optional.
+    pub path2: Option<String>,
+    /// Up to 15 YouTube videos, each a video ID or its URL. Optional and
+    /// recommended: without a video Google may generate one from the images.
+    pub youtube_video_ids: Option<Vec<String>>,
+    /// Call to action: LEARN_MORE, GET_QUOTE, APPLY_NOW, SIGN_UP, CONTACT_US,
+    /// SUBSCRIBE, DOWNLOAD, BOOK_NOW, SHOP_NOW... Left out, Google picks one
+    /// (Automated).
+    pub call_to_action: Option<String>,
+    /// Search themes (max 80 chars each): the searches this asset group's
+    /// customers make. Optional and recommended.
+    pub search_themes: Option<Vec<String>>,
+    /// Audience IDs (customers/{cid}/audiences/{id}) for the audience signal.
+    /// Optional.
+    pub audience_ids: Option<Vec<String>>,
+    /// If true, the asset group starts PAUSED (default true). Enable it
+    /// afterwards with enable_entity, entity_type asset_group.
+    pub start_paused: Option<bool>,
+}
+
+/// Parameters for editing an existing Performance Max asset group. Only the
+/// fields passed are changed.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateAssetGroupToolParams {
+    /// Customer ID (e.g. 123-456-7890). Defaults to configured customer_id.
+    pub customer_id: Option<String>,
+    /// ID of the asset group to edit.
+    pub asset_group_id: String,
+    /// New name (max 128 chars), unique among the campaign's asset groups.
+    pub name: Option<String>,
+    /// New final URLs. Replaces the ones the asset group has.
+    pub final_urls: Option<Vec<String>>,
+    /// Display URL path 1 (max 15 chars). An empty string clears it.
+    pub path1: Option<String>,
+    /// Display URL path 2 (max 15 chars). An empty string clears it.
+    pub path2: Option<String>,
+    /// Headlines to add (max 30 chars each).
+    pub add_headlines: Option<Vec<String>>,
+    /// Long headlines to add (max 90 chars each).
+    pub add_long_headlines: Option<Vec<String>>,
+    /// Descriptions to add (max 90 chars each).
+    pub add_descriptions: Option<Vec<String>>,
+    /// YouTube videos to add, each a video ID or its URL.
+    pub add_youtube_video_ids: Option<Vec<String>>,
+    /// Assets already in the account to link, each `{asset_id, field_type}`:
+    /// images and logos from upload_image_asset, or any asset another asset
+    /// group uses.
+    pub link_assets: Option<Vec<tools::pmax::AssetLinkInput>>,
+    /// Links to take off the asset group, each `{asset_id, field_type}`. This
+    /// is how a headline, description or image is replaced: add the new one
+    /// and remove the old one in the same call. The asset stays in the library.
+    pub remove_assets: Option<Vec<tools::pmax::AssetLinkInput>>,
 }
 
 /// Parameters for adding audience targeting to a campaign.
@@ -2214,7 +2313,9 @@ impl GoogleAdsMcp {
         }
     }
 
-    #[tool(description = "Draft pausing a campaign, ad group, ad, or keyword.")]
+    #[tool(
+        description = "Draft pausing a campaign, ad group, ad, keyword, or Performance Max asset group (entity_type asset_group)."
+    )]
     async fn pause_entity(&self, Parameters(params): Parameters<EntityActionParams>) -> String {
         if let Some(err) = self.check_write_allowed() {
             return err;
@@ -2236,7 +2337,9 @@ impl GoogleAdsMcp {
         }
     }
 
-    #[tool(description = "Draft enabling a paused campaign, ad group, ad, or keyword.")]
+    #[tool(
+        description = "Draft enabling a paused campaign, ad group, ad, keyword, or Performance Max asset group (entity_type asset_group)."
+    )]
     async fn enable_entity(&self, Parameters(params): Parameters<EntityActionParams>) -> String {
         if let Some(err) = self.check_write_allowed() {
             return err;
@@ -2259,7 +2362,7 @@ impl GoogleAdsMcp {
     }
 
     #[tool(
-        description = "Draft REMOVING an entity (IRREVERSIBLE). Use pause_entity instead if temporary."
+        description = "Draft REMOVING a campaign, ad group, ad, keyword, or Performance Max asset group (IRREVERSIBLE). Use pause_entity instead if temporary."
     )]
     async fn remove_entity(&self, Parameters(params): Parameters<EntityActionParams>) -> String {
         if let Some(err) = self.check_write_allowed() {
@@ -2327,6 +2430,93 @@ impl GoogleAdsMcp {
             },
             brand_guidelines_enabled: params.brand_guidelines_enabled,
             start_paused,
+        }) {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Add a new asset group to an existing Performance Max campaign, with its headlines, long headlines, descriptions and images in one request. Images are assets already in the account, by asset ID (upload_image_asset, applied, or the IDs another asset group uses): at least one landscape and one square image, without which Google refuses the create. Whether business_name and logo_asset_ids are passed depends on the campaign's Brand Guidelines, which this tool reads: on (the default for campaigns made with create_pmax_campaign), leave them out, the campaign's own apply; off, both are required. Check with run_gaql: SELECT campaign.brand_guidelines_enabled FROM campaign WHERE campaign.id = <id>. Google's recommended extras go in the same request, all optional: portrait images, youtube_video_ids, call_to_action, display paths (path1, path2), search_themes and audience_ids; the preview lists the recommended ones not supplied. The asset group starts PAUSED unless start_paused=false; enable it with enable_entity (entity_type asset_group). Edit it later with update_asset_group. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn create_asset_group(
+        &self,
+        Parameters(params): Parameters<CreateAssetGroupToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+        let client = match GoogleAdsClient::new(&config) {
+            Ok(c) => c,
+            Err(e) => return e.to_json().to_string(),
+        };
+
+        match tools::pmax::create_asset_group(
+            &tools::pmax::CreateAssetGroupParams {
+                config: &config,
+                customer_id: &cid,
+                campaign_id: &params.campaign_id,
+                asset_group_name: &params.asset_group_name,
+                final_urls: params.final_urls,
+                headlines: params.headlines,
+                long_headlines: params.long_headlines,
+                descriptions: params.descriptions,
+                business_name: params.business_name.as_deref(),
+                images: tools::pmax::PmaxImageAssets {
+                    marketing_image_asset_ids: params.marketing_image_asset_ids,
+                    square_marketing_image_asset_ids: params.square_marketing_image_asset_ids,
+                    portrait_marketing_image_asset_ids: params
+                        .portrait_marketing_image_asset_ids
+                        .unwrap_or_default(),
+                    logo_asset_ids: params.logo_asset_ids.unwrap_or_default(),
+                    landscape_logo_asset_ids: params.landscape_logo_asset_ids.unwrap_or_default(),
+                },
+                path1: params.path1.as_deref(),
+                path2: params.path2.as_deref(),
+                youtube_video_ids: params.youtube_video_ids.unwrap_or_default(),
+                call_to_action: params.call_to_action.as_deref(),
+                search_themes: params.search_themes.unwrap_or_default(),
+                audience_ids: params.audience_ids.unwrap_or_default(),
+                start_paused: params.start_paused.unwrap_or(true),
+            },
+            &client,
+        )
+        .await
+        {
+            Ok(preview) => preview.to_string(),
+            Err(e) => e.to_json().to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Edit an existing Performance Max asset group in one request; only what is passed changes. Its own fields: name, final_urls (replaces them), path1 and path2 (empty string clears). Its assets: add_headlines, add_long_headlines, add_descriptions and add_youtube_video_ids create and link new ones; link_assets links assets already in the account (images, logos) and remove_assets takes links off, each {asset_id, field_type}. To replace a headline or image, add the new one and remove the old one in the same call: links are made before removals, so the asset group never drops under Google's minimums. An asset group already at a maximum (15 headlines, 5 long headlines, 5 descriptions, 20 images of a shape) needs the removal applied first in its own call. Find what is linked with run_gaql: SELECT asset.id, asset.text_asset.text, asset.name, asset_group_asset.field_type FROM asset_group_asset WHERE asset_group.id = <id> AND asset_group_asset.status != 'REMOVED'. Status is changed with pause_entity / enable_entity (entity_type asset_group), signals with add_asset_group_signal. Returns a preview — call confirm_and_apply to execute."
+    )]
+    async fn update_asset_group(
+        &self,
+        Parameters(params): Parameters<UpdateAssetGroupToolParams>,
+    ) -> String {
+        if let Some(err) = self.check_write_allowed() {
+            return err;
+        }
+        let cid = self.resolve_customer_id(params.customer_id.as_deref());
+        let config = self.config.clone();
+
+        match tools::pmax::update_asset_group(&tools::pmax::UpdateAssetGroupParams {
+            config: &config,
+            customer_id: &cid,
+            asset_group_id: &params.asset_group_id,
+            name: params.name.as_deref(),
+            final_urls: params.final_urls,
+            path1: params.path1.as_deref(),
+            path2: params.path2.as_deref(),
+            add_headlines: params.add_headlines.unwrap_or_default(),
+            add_long_headlines: params.add_long_headlines.unwrap_or_default(),
+            add_descriptions: params.add_descriptions.unwrap_or_default(),
+            add_youtube_video_ids: params.add_youtube_video_ids.unwrap_or_default(),
+            link_assets: params.link_assets.unwrap_or_default(),
+            remove_assets: params.remove_assets.unwrap_or_default(),
         }) {
             Ok(preview) => preview.to_string(),
             Err(e) => e.to_json().to_string(),

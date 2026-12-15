@@ -876,6 +876,15 @@ pub struct UpdatePmaxCampaignSettingsToolParams {
     pub final_url_suffix: Option<String>,
     /// Tracking template, e.g. "{lpurl}?src=google". An empty string clears it.
     pub tracking_url_template: Option<String>,
+    /// URL exclusions to add: pages Final URL expansion must not send people
+    /// to, each a full URL matched exactly.
+    pub exclude_urls: Option<Vec<String>>,
+    /// URL exclusions to add by rule: any page whose URL contains the text,
+    /// e.g. "/blog/".
+    pub exclude_urls_containing: Option<Vec<String>>,
+    /// URL exclusions to take off, by criterion ID. An exclusion cannot be
+    /// edited: remove it and add another.
+    pub remove_url_exclusion_ids: Option<Vec<String>>,
 }
 
 /// Parameters for creating a call asset on a campaign.
@@ -2535,7 +2544,7 @@ impl GoogleAdsMcp {
     }
 
     #[tool(
-        description = "Change the campaign-level settings of an existing Performance Max campaign; only what is passed changes. Final URL: final_url_expansion (false keeps traffic on the asset groups' final URLs) and text_asset_automation (automatically created text; turning it off needs Final URL expansion off too), plus the URL options final_url_suffix and tracking_url_template (empty string clears). Video: video_enhancements=false stops Google making vertical and shorter versions of the campaign's videos; add the videos themselves with update_asset_group (add_youtube_video_ids). Channels: google_search, search_partners, display_network and youtube set the campaign's network settings; search_partners needs google_search on. Google's v25 reference does not say which network settings a Performance Max campaign accepts, so Google decides on apply and nothing is written if it refuses. The tool reads the campaign first and refuses one that is not Performance Max. Read the current values with run_gaql: SELECT campaign.asset_automation_settings, campaign.network_settings.target_google_search, campaign.network_settings.target_search_network, campaign.network_settings.target_content_network, campaign.network_settings.target_youtube, campaign.final_url_suffix, campaign.tracking_url_template FROM campaign WHERE campaign.id = <id>. Returns a preview — call confirm_and_apply to execute."
+        description = "Change the campaign-level settings of an existing Performance Max campaign; only what is passed changes. Final URL: final_url_expansion (false keeps traffic on the asset groups' final URLs) and text_asset_automation (automatically created text; turning it off needs Final URL expansion off too), plus the URL options final_url_suffix and tracking_url_template (empty string clears). URL exclusions keep Final URL expansion off chosen pages: exclude_urls (exact URLs) and exclude_urls_containing (text in the URL) add them, remove_url_exclusion_ids takes them off; list them with run_gaql: SELECT campaign_criterion.criterion_id, campaign_criterion.webpage.criterion_name, campaign_criterion.webpage.conditions FROM campaign_criterion WHERE campaign.id = <id> AND campaign_criterion.type = 'WEBPAGE' AND campaign_criterion.negative = TRUE. Video: video_enhancements=false stops Google making vertical and shorter versions of the campaign's videos; add the videos themselves with update_asset_group (add_youtube_video_ids). Channels: google_search, search_partners, display_network and youtube set the campaign's network settings; search_partners needs google_search on. Google's v25 reference does not say which network settings a Performance Max campaign accepts, so Google decides on apply and nothing is written if it refuses. The tool reads the campaign first and refuses one that is not Performance Max. Read the current values with run_gaql: SELECT campaign.asset_automation_settings, campaign.network_settings.target_google_search, campaign.network_settings.target_search_network, campaign.network_settings.target_content_network, campaign.network_settings.target_youtube, campaign.final_url_suffix, campaign.tracking_url_template FROM campaign WHERE campaign.id = <id>. Returns a preview — call confirm_and_apply to execute."
     )]
     async fn update_pmax_campaign_settings(
         &self,
@@ -2569,6 +2578,9 @@ impl GoogleAdsMcp {
                 },
                 final_url_suffix: params.final_url_suffix.as_deref(),
                 tracking_url_template: params.tracking_url_template.as_deref(),
+                exclude_urls: params.exclude_urls.unwrap_or_default(),
+                exclude_urls_containing: params.exclude_urls_containing.unwrap_or_default(),
+                remove_url_exclusion_ids: params.remove_url_exclusion_ids.unwrap_or_default(),
             },
             &client,
         )

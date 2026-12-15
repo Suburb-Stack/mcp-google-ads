@@ -10,6 +10,10 @@
 //! - `Campaign.asset_automation_settings`: one `AssetAutomationSetting` per
 //!   `AssetAutomationType`. `Campaign.url_expansion_opt_out` is not in v25;
 //!   Final URL expansion is `FINAL_URL_EXPANSION_TEXT_ASSET_AUTOMATION`.
+//! - URL exclusions for Final URL expansion are negative `WEBPAGE` campaign
+//!   criteria (Performance Max campaign criteria guide). `WebpageInfo` needs
+//!   `criterion_name` and `conditions` on create; both are immutable, so an
+//!   exclusion is changed by removing it and adding another.
 //! - `Campaign.NetworkSettings`: six bools. The v25 reference does not say
 //!   which of them a Performance Max campaign accepts, so the server sends
 //!   what it is asked to and Google decides on apply.
@@ -160,6 +164,12 @@ pub struct UpdatePmaxCampaignSettingsParams<'a> {
     pub final_url_suffix: Option<&'a str>,
     /// Tracking template. An empty string clears it.
     pub tracking_url_template: Option<&'a str>,
+    /// Pages Final URL expansion must not send people to, each an exact URL.
+    pub exclude_urls: Vec<String>,
+    /// The same, by rule: any page whose URL contains the text.
+    pub exclude_urls_containing: Vec<String>,
+    /// URL exclusions to take off, by criterion ID.
+    pub remove_url_exclusion_ids: Vec<String>,
 }
 
 /// What the settings tool reads from the campaign before it changes it.
@@ -171,6 +181,9 @@ pub struct PmaxCampaignSettings {
     /// `networkSettings` as Google returned it. A bool that is false is left
     /// out of the REST response.
     pub network_settings: serde_json::Value,
+    /// Criterion IDs of the campaign's URL exclusions (negative `WEBPAGE`
+    /// criteria). Read only when a removal is asked for.
+    pub url_exclusion_ids: Vec<String>,
 }
 
 /// Read the campaign out of the search rows (REST, camelCase) and refuse one
@@ -207,6 +220,7 @@ pub fn parse_pmax_campaign_settings(
             .cloned()
             .unwrap_or_default(),
         network_settings: campaign["networkSettings"].clone(),
+        url_exclusion_ids: Vec::new(),
     })
 }
 
@@ -262,7 +276,27 @@ pub async fn update_pmax_campaign_settings(
         campaign_id
     );
     let rows = client.search(params.customer_id, &query).await?;
-    let campaign = parse_pmax_campaign_settings(&rows, &campaign_id)?;
+    let mut campaign = parse_pmax_campaign_settings(&rows, &campaign_id)?;
+    if !params.remove_url_exclusion_ids.is_empty() {
+        // A removal names a criterion by ID alone, and a campaign's locations
+        // and schedule are criteria too: only its URL exclusions may go.
+        let query = format!(
+            "SELECT campaign_criterion.criterion_id FROM campaign_criterion \
+             WHERE campaign.id = {} AND campaign_criterion.type = 'WEBPAGE' \
+             AND campaign_criterion.negative = TRUE",
+            campaign_id
+        );
+        let rows = client.search(params.customer_id, &query).await?;
+        campaign.url_exclusion_ids = rows
+            .iter()
+            .filter_map(|row| {
+                let id = &row["campaignCriterion"]["criterionId"];
+                id.as_str()
+                    .map(str::to_string)
+                    .or_else(|| id.as_i64().map(|n| n.to_string()))
+            })
+            .collect();
+    }
     draft_pmax_campaign_settings(params, &campaign)
 }
 
@@ -403,24 +437,103 @@ pub fn draft_pmax_campaign_settings(
         changes.insert("tracking_url_template".to_string(), json!(template));
     }
 
-    if update_mask.is_empty() {
+    let mut operations: Vec<serde_json::Value> = Vec::new();
+    if !update_mask.is_empty() {
+        operations.push(json!({
+            "campaignOperation": {
+                "update": update,
+                "updateMask": update_mask.join(",")
+            }
+        }));
+    }
+
+    // URL exclusions: one negative WEBPAGE criterion each, a single URL
+    // condition. The criterion's name is the URL or text it excludes.
+    let campaign_resource = format!("customers/{}/campaigns/{}", cid, campaign_id);
+    let mut exclusions: Vec<serde_json::Value> = Vec::new();
+    for (urls, operator) in [
+        (&params.exclude_urls, "EQUALS"),
+        (&params.exclude_urls_containing, "CONTAINS"),
+    ] {
+        for url in urls {
+            let url = url.trim();
+            if operator == "EQUALS" {
+                crate::safety::guards::validate_final_url(url)?;
+            } else if url.is_empty() || url.contains(char::is_whitespace) {
+                return Err(McpGoogleAdsError::Validation(format!(
+                    "exclude_urls_containing takes text found in a URL, without spaces, \
+                     e.g. '/blog/', got '{}'",
+                    url
+                )));
+            }
+            operations.push(json!({
+                "campaignCriterionOperation": {
+                    "create": {
+                        "campaign": campaign_resource,
+                        "negative": true,
+                        "webpage": {
+                            "criterionName": url,
+                            "conditions": [{
+                                "operand": "URL",
+                                "operator": operator,
+                                "argument": url
+                            }]
+                        }
+                    }
+                }
+            }));
+            exclusions.push(json!({"url": url, "match": operator}));
+        }
+    }
+    if !exclusions.is_empty() {
+        changes.insert("exclude_urls".to_string(), json!(exclusions));
+        notes.push(
+            "URL exclusions only matter while Final URL expansion is on. Google's reference \
+             does not say which webpage conditions a Performance Max campaign accepts; \
+             if it refuses one, nothing in this plan is written.",
+        );
+    }
+    let mut removed: Vec<String> = Vec::new();
+    for id in &params.remove_url_exclusion_ids {
+        let id = parse_numeric_id(id, "remove_url_exclusion_ids")?;
+        if !campaign.url_exclusion_ids.contains(&id) {
+            return Err(McpGoogleAdsError::Validation(format!(
+                "Criterion {} is not a URL exclusion of campaign {}. Its URL exclusions: {}",
+                id,
+                campaign_id,
+                if campaign.url_exclusion_ids.is_empty() {
+                    "none".to_string()
+                } else {
+                    campaign.url_exclusion_ids.join(", ")
+                }
+            )));
+        }
+        operations.push(json!({
+            "campaignCriterionOperation": {
+                "remove": format!(
+                    "customers/{}/campaignCriteria/{}~{}",
+                    cid, campaign_id, id
+                )
+            }
+        }));
+        removed.push(id);
+    }
+    if !removed.is_empty() {
+        changes.insert("remove_url_exclusion_ids".to_string(), json!(removed));
+    }
+
+    if operations.is_empty() {
         return Err(McpGoogleAdsError::Validation(
             "Nothing to change: pass at least one of final_url_expansion, \
              text_asset_automation, video_enhancements, google_search, search_partners, \
-             display_network, youtube, final_url_suffix or tracking_url_template"
+             display_network, youtube, final_url_suffix, tracking_url_template, \
+             exclude_urls, exclude_urls_containing or remove_url_exclusion_ids"
                 .to_string(),
         ));
     }
     if !notes.is_empty() {
         changes.insert("notes".to_string(), json!(notes));
     }
-
-    let operations = vec![json!({
-        "campaignOperation": {
-            "update": update,
-            "updateMask": update_mask.join(",")
-        }
-    })];
 
     let plan = ChangePlan::new(
         "update_pmax_campaign_settings".to_string(),
@@ -721,6 +834,9 @@ mod tests {
             networks: PmaxNetworks::default(),
             final_url_suffix: None,
             tracking_url_template: None,
+            exclude_urls: vec![],
+            exclude_urls_containing: vec![],
+            remove_url_exclusion_ids: vec![],
         }
     }
 
@@ -737,6 +853,7 @@ mod tests {
                 "targetContentNetwork": true,
                 "targetYoutube": true
             }),
+            url_exclusion_ids: vec![],
         }
     }
 
@@ -859,6 +976,57 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("at least one network"), "{err}");
+    }
+
+    #[test]
+    fn url_exclusions_are_negative_webpage_criteria() {
+        let config = Config::default();
+        let mut params = settings_params(&config);
+        params.exclude_urls = vec!["https://example.com/careers".to_string()];
+        params.exclude_urls_containing = vec!["/blog/".to_string()];
+        params.remove_url_exclusion_ids = vec!["42".to_string()];
+        let mut campaign = pmax_campaign();
+        campaign.url_exclusion_ids = vec!["42".to_string()];
+        let preview = draft_pmax_campaign_settings(&params, &campaign).unwrap();
+        let ops = ops(&preview);
+        // No campaign field changed: criteria only.
+        assert_eq!(ops.len(), 3);
+        assert_eq!(
+            ops[0]["campaignCriterionOperation"]["create"],
+            json!({
+                "campaign": "customers/1234567890/campaigns/555",
+                "negative": true,
+                "webpage": {
+                    "criterionName": "https://example.com/careers",
+                    "conditions": [{
+                        "operand": "URL",
+                        "operator": "EQUALS",
+                        "argument": "https://example.com/careers"
+                    }]
+                }
+            })
+        );
+        assert_eq!(
+            ops[1]["campaignCriterionOperation"]["create"]["webpage"]["conditions"][0],
+            json!({"operand": "URL", "operator": "CONTAINS", "argument": "/blog/"})
+        );
+        assert_eq!(
+            ops[2]["campaignCriterionOperation"]["remove"],
+            "customers/1234567890/campaignCriteria/555~42"
+        );
+
+        // Only the campaign's own URL exclusions can be removed.
+        let err = draft_pmax_campaign_settings(&params, &pmax_campaign())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("is not a URL exclusion"), "{err}");
+
+        let mut params = settings_params(&config);
+        params.exclude_urls = vec!["careers".to_string()];
+        assert!(draft_pmax_campaign_settings(&params, &pmax_campaign()).is_err());
+        let mut params = settings_params(&config);
+        params.exclude_urls_containing = vec!["two words".to_string()];
+        assert!(draft_pmax_campaign_settings(&params, &pmax_campaign()).is_err());
     }
 
     #[test]

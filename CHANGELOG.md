@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `TEXT_ASSET_AUTOMATION`; v25 has no `url_expansion_opt_out`), plus
     `final_url_suffix` and `tracking_url_template`. Text customisation off
     with Final URL expansion on is refused, as Google documents it cannot be.
+  - URL exclusions for Final URL expansion: `exclude_urls` (exact URL) and
+    `exclude_urls_containing` (text in the URL) each add a negative `WEBPAGE`
+    campaign criterion; `remove_url_exclusion_ids` takes them off by
+    criterion ID, and only IDs that are URL exclusions of that campaign are
+    accepted, so a location or schedule criterion cannot be removed this way.
   - Video: `video_enhancements` (`GENERATE_ENHANCED_YOUTUBE_VIDEOS`).
   - Channels: `google_search`, `search_partners`, `display_network` and
     `youtube`, sent as `network_settings` with one mask path per field.

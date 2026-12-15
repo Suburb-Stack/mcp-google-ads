@@ -225,7 +225,7 @@ All write tools return a preview. Call `confirm_and_apply` with `dry_run=false` 
 | `create_structured_snippets` | Structured snippet extensions |
 | `remove_extension` | Remove a campaign extension (destructive) |
 | `create_pmax_campaign` | Performance Max campaign with text assets, images and logo (by asset ID), optional YouTube videos and Brand Guidelines; Final URL expansion, text customisation and video enhancements can be turned off; locations by geo target ID or radius, exclusions, presence option |
-| `update_pmax_campaign_settings` | Change a Performance Max campaign's settings: Final URL expansion, text customisation, video enhancements, final URL suffix, tracking template, and the networks it serves on (Google Search, Search partners, Display Network, YouTube) |
+| `update_pmax_campaign_settings` | Change a Performance Max campaign's settings: Final URL expansion, text customisation, video enhancements, URL exclusions, final URL suffix, tracking template, and the networks it serves on (Google Search, Search partners, Display Network, YouTube) |
 | `create_call_asset` | Create a call asset (phone number) and link it to a campaign; how a Performance Max campaign gets one |
 | `update_call_asset` | Change a call asset's phone number, country code or call conversion settings in place |
 | `create_asset_group` | Add an asset group to an existing Performance Max campaign, with its text assets and images (by asset ID) and, optionally, videos, call to action, display paths, search themes and audiences; follows the campaign's Brand Guidelines |

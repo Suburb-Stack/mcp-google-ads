@@ -5,6 +5,16 @@ All notable changes to `mcp-google-ads` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0-suburbstack.13] - 2026-12-16
+
+### Fixed
+
+- `set_channel_controls` could not be applied: Google refused every plan with
+  `FIELD_HAS_SUBFIELDS` on `budget_network_settings`. The update mask named
+  the whole message; it now names the list inside it,
+  `budgetNetworkSettings.settings`. Seen on two Performance Max campaigns;
+  nothing was written.
+
 ## [0.13.0-suburbstack.12] - 2026-12-15
 
 ### Changed

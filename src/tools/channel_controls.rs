@@ -265,7 +265,9 @@ pub async fn set_channel_controls(
 }
 
 /// Build the plan for a campaign already read: one `campaignBudgetOperation`
-/// update masked to `budgetNetworkSettings`.
+/// update masked to `budgetNetworkSettings.settings`. The mask names the
+/// list, not the message that holds it: Google refuses a mask entry for a
+/// field that has subfields (`FIELD_HAS_SUBFIELDS`).
 ///
 /// The list is sent whole. Entries for other campaign types (a shared budget
 /// may hold them) are kept as Google returned them; only this campaign type's
@@ -329,7 +331,7 @@ pub fn draft_channel_controls(
     let operations = vec![json!({
         "campaignBudgetOperation": {
             "update": update,
-            "updateMask": "budgetNetworkSettings"
+            "updateMask": "budgetNetworkSettings.settings"
         }
     })];
 
@@ -487,7 +489,7 @@ mod tests {
         ];
         let preview = draft_channel_controls(&p, &search_campaign()).unwrap();
         let op = budget_op(&preview);
-        assert_eq!(op["updateMask"], "budgetNetworkSettings");
+        assert_eq!(op["updateMask"], "budgetNetworkSettings.settings");
         assert_eq!(
             op["update"],
             json!({
@@ -547,7 +549,7 @@ mod tests {
         p.use_account_defaults = true;
         let preview = draft_channel_controls(&p, &current).unwrap();
         let op = budget_op(&preview);
-        assert_eq!(op["updateMask"], "budgetNetworkSettings");
+        assert_eq!(op["updateMask"], "budgetNetworkSettings.settings");
         assert_eq!(
             op["update"]["budgetNetworkSettings"]["settings"],
             json!([pmax_entry])
@@ -562,7 +564,7 @@ mod tests {
         let mut p = params(&config);
         p.use_account_defaults = true;
         let op = budget_op(&draft_channel_controls(&p, &current).unwrap());
-        assert_eq!(op["updateMask"], "budgetNetworkSettings");
+        assert_eq!(op["updateMask"], "budgetNetworkSettings.settings");
         assert_eq!(
             op["update"],
             json!({"resourceName": "customers/1234567890/campaignBudgets/987"})
